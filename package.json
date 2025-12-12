@@ -1,0 +1,31 @@
+{
+  "name": "ai-demo-director",
+  "displayName": "AI Demo Director",
+  "description": "A VS Code extension that acts as a remote control receiver for automated demos via WebSocket commands",
+  "version": "1.0.0",
+  "publisher": "demo",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "*"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "ai-demo-director.start",
+        "title": "AI Demo Director: Start WebSocket Server"
+      }
+    ]
+  },
+  "dependencies": {
+    "ws": "^8.14.2"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.74.0"
+  }
+}
