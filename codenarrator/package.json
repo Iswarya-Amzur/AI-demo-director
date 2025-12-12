@@ -1,0 +1,122 @@
+{
+  "name": "codenarrator-ai",
+  "displayName": "CodeNarrator AI",
+  "description": "Zero-config VS Code extension that auto-scans your codebase, generates a demo script, and delivers a voice-guided interactive walkthrough",
+  "version": "1.0.0",
+  "publisher": "codenarrator",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Education",
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "demo",
+    "walkthrough",
+    "voice",
+    "AI",
+    "narrator",
+    "code explanation",
+    "onboarding"
+  ],
+  "activationEvents": [
+    "onView:codeNarratorSidebar"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codenarrator-container",
+          "title": "CodeNarrator AI",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "codenarrator-container": [
+        {
+          "type": "webview",
+          "id": "codeNarratorSidebar",
+          "name": "CodeNarrator",
+          "contextualTitle": "CodeNarrator AI"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "codenarrator.generateDemo",
+        "title": "CodeNarrator: Generate Demo Script"
+      },
+      {
+        "command": "codenarrator.startDevDemo",
+        "title": "CodeNarrator: Start Developer Walkthrough"
+      },
+      {
+        "command": "codenarrator.startUserDemo",
+        "title": "CodeNarrator: Start End-User Demo"
+      },
+      {
+        "command": "codenarrator.stopDemo",
+        "title": "CodeNarrator: Stop Demo"
+      },
+      {
+        "command": "codenarrator.setApiKey",
+        "title": "CodeNarrator: Set OpenAI API Key"
+      }
+    ],
+    "configuration": {
+      "title": "CodeNarrator AI",
+      "properties": {
+        "codenarrator.openaiApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Your OpenAI API key for generating demo scripts"
+        },
+        "codenarrator.voiceSpeed": {
+          "type": "number",
+          "default": 1.0,
+          "minimum": 0.5,
+          "maximum": 2.0,
+          "description": "Speech speed (0.5 = slow, 1.0 = normal, 2.0 = fast)"
+        },
+        "codenarrator.autoAdvance": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically advance to next step after speech finishes"
+        },
+        "codenarrator.highlightColor": {
+          "type": "string",
+          "default": "rgba(255, 255, 0, 0.3)",
+          "description": "Background color for highlighted code"
+        },
+        "codenarrator.appUrl": {
+          "type": "string",
+          "default": "http://localhost:3000",
+          "description": "URL for End-User demo mode"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts"
+  },
+  "dependencies": {
+    "openai": "^4.20.0",
+    "playwright": "^1.40.0"
+  },
+  "devDependencies": {
+    "@types/node": "^18.x",
+    "@types/vscode": "^1.74.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.50.0",
+    "typescript": "^5.2.0"
+  }
+}
