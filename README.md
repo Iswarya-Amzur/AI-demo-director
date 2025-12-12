@@ -70,13 +70,20 @@ Perfect for creating automated code walkthroughs, technical presentations, and e
    - Text-to-speech narration
    - No AI interaction
 
-3. **Interactive Demo** (`interactive_demo.py`) ⭐ NEW
+3. **Interactive Code Demo** (`interactive_demo.py`)
    - Combines scripted demo with voice Q&A
    - User can interrupt anytime with voice questions
    - AI answers with context (knows what code is shown)
    - Auto-continues after answering
 
-4. **Voice Q&A Only** (`voice_qa.py`)
+4. **End User Demo** (`enduser_demo.py`) ⭐ NEW
+   - Demonstrates running applications to end users
+   - Launches apps, clicks buttons, types text
+   - Explains features in non-technical language
+   - Voice Q&A about application features
+   - Perfect for user training and product demos
+
+5. **Voice Q&A Only** (`voice_qa.py`)
    - Pure voice conversation mode
    - No scripted demo, just Q&A
 
@@ -132,13 +139,17 @@ You should see a notification: *"AI Demo Director: WebSocket server started on p
 
 ## 🎯 Quick Start
 
-### 1. Start the Extension
+### 1. Start the Extension (for Developer Mode only)
 
 Press **F5** in VS Code to launch the Extension Development Host.
 
-### 2. Choose Your Mode
+---
 
-#### Option A: Interactive Demo (Recommended) ⭐
+## 👩‍💻 Developer Mode - Code Walkthroughs
+
+For explaining code to developers - opens files, highlights code, explains logic.
+
+### Option A: Interactive Code Demo (Recommended) ⭐
 
 Scripted demo with voice Q&A - interrupt anytime to ask questions!
 
@@ -154,19 +165,105 @@ python interactive_demo.py
 - 🎤 You: "No, continue"
 - 🔊 AI: "Great, let's move on..." *(demo continues)*
 
-#### Option B: Scripted Demo (No Q&A)
+### Option B: Scripted Code Demo (No Q&A)
 
 ```powershell
 python demo_with_voice.py
 ```
 
-#### Option C: Voice Q&A Only (No Demo)
+### Option C: Voice Q&A Only (No Demo)
 
 ```powershell
 python voice_qa.py
 ```
 
-### 3. Expected Output
+---
+
+## 👤 End User Mode - Application Demos
+
+For demonstrating applications to end users - launches apps, clicks buttons, explains features in simple language.
+
+**No VS Code extension needed!** This mode works standalone.
+
+```powershell
+python enduser_demo.py
+```
+
+Choose from built-in demos:
+1. **Web Application Demo** - Opens browser, demonstrates searching
+2. **Notepad Demo** - Shows basic text editing
+3. **Calculator Demo** - Demonstrates calculations
+
+**Example interaction:**
+- 🔊 AI: "This is the main dashboard where you can see all your information..."
+- 🎤 You: "What does this button do?"
+- 🔊 AI: "This button creates a new document. Click it whenever you want to start fresh."
+- 🔊 AI: "Any other questions?"
+- 🎤 You: "Continue"
+- 🔊 AI: "Let's move on to the next feature..." *(demo continues)*
+
+### End User Demo Actions
+
+| Action | Description |
+|--------|-------------|
+| `open_browser` | Opens a URL in the web browser |
+| `open_app` | Launches a desktop application |
+| `click` | Clicks at screen coordinates |
+| `type` | Types text using keyboard |
+| `scroll` | Scrolls up or down |
+| `highlight` | Moves mouse around area to draw attention |
+| `press` | Presses a keyboard key |
+| `hotkey` | Presses a keyboard shortcut (e.g., Ctrl+S) |
+| `wait` | Pauses for specified seconds |
+| `pause` | Asks user if they have questions |
+
+### Creating Custom End User Demos
+
+```python
+from enduser_demo import EndUserDemo
+
+demo = EndUserDemo()
+
+steps = [
+    {
+        "action": "speak",
+        "text": "Welcome to our application demo!"
+    },
+    {
+        "action": "open_browser",
+        "url": "https://your-app.com",
+        "narration": "Let's open the application."
+    },
+    {
+        "action": "wait",
+        "seconds": 3
+    },
+    {
+        "action": "click",
+        "x": 500, "y": 300,
+        "narration": "Click the login button here."
+    },
+    {
+        "action": "type",
+        "text": "user@email.com",
+        "narration": "Enter your email address."
+    },
+    {
+        "action": "pause",
+        "prompt": "Any questions about logging in?"
+    },
+    {
+        "action": "speak",
+        "text": "That's how you log into the application!"
+    }
+]
+
+demo.run_demo(steps)
+```
+
+---
+
+### Expected Output
 
 ```
 ✅ Connected to AI Demo Director
