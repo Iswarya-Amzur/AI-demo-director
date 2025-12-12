@@ -26,7 +26,10 @@ Perfect for creating automated code walkthroughs, technical presentations, and e
 - **📂 Remote File Opening**: Open any file in VS Code from Python scripts
 - **🎨 Code Highlighting**: Apply yellow background highlighting to specific line ranges
 - **📍 Auto Scrolling**: Automatically scroll to highlighted sections
-- **🎤 Voice Narration**: Integrated text-to-speech for AI-powered explanations
+- **🎤 Text-to-Speech**: AI-powered voice narration for explanations
+- **🎙️ Speech-to-Text**: Voice Q&A - ask questions vocally during demos
+- **🤖 AI Responses**: Context-aware answers using OpenAI (knows what code is being shown)
+- **⏸️ Interrupt Support**: Pause demos anytime to ask questions, then auto-continue
 - **⚡ Real-time Control**: Instant command execution and feedback
 
 ---
@@ -34,14 +37,24 @@ Perfect for creating automated code walkthroughs, technical presentations, and e
 ## 🏗️ Architecture
 
 ```
-┌─────────────────────┐         WebSocket          ┌──────────────────┐
-│   Python Script     │◄─────────────────────────►│  VS Code         │
-│                     │      (Port 54321)          │  Extension       │
-│  - Send Commands    │                            │                  │
-│  - Voice Narration  │                            │  - Open Files    │
-│  - Control Flow     │                            │  - Highlight     │
-└─────────────────────┘                            │  - Scroll        │
-                                                   └──────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         Python Script                                    │
+│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐          │
+│  │  Demo Engine    │  │  Speech-to-Text │  │  Text-to-Speech │          │
+│  │  (Step control) │  │  (User voice)   │  │  (AI narration) │          │
+│  └────────┬────────┘  └────────┬────────┘  └────────┬────────┘          │
+│           │                    │                    │                    │
+│           ▼                    ▼                    ▼                    │
+│  ┌─────────────────────────────────────────────────────────────┐        │
+│  │              OpenAI API (Context-aware responses)           │        │
+│  └─────────────────────────────────────────────────────────────┘        │
+└──────────────────────────────┬──────────────────────────────────────────┘
+                               │ WebSocket (Port 54321)
+                               ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│                        VS Code Extension                                  │
+│              - Open Files  - Highlight Code  - Scroll                     │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Components
@@ -52,11 +65,20 @@ Perfect for creating automated code walkthroughs, technical presentations, and e
    - Executes VS Code API commands
    - Returns success/error responses
 
-2. **Python Client** (`demo_with_voice.py`)
-   - Connects to WebSocket server
-   - Sends JSON commands
-   - Provides text-to-speech narration
-   - Coordinates demo timing
+2. **Scripted Demo** (`demo_with_voice.py`)
+   - Pre-recorded demo walkthrough
+   - Text-to-speech narration
+   - No AI interaction
+
+3. **Interactive Demo** (`interactive_demo.py`) ⭐ NEW
+   - Combines scripted demo with voice Q&A
+   - User can interrupt anytime with voice questions
+   - AI answers with context (knows what code is shown)
+   - Auto-continues after answering
+
+4. **Voice Q&A Only** (`voice_qa.py`)
+   - Pure voice conversation mode
+   - No scripted demo, just Q&A
 
 ---
 
@@ -80,13 +102,24 @@ This installs the `ws` WebSocket library.
 ### Step 2: Install Python Dependencies
 
 ```powershell
-pip install websocket-client pyttsx3
+pip install websocket-client pyttsx3 SpeechRecognition pyaudio openai
 ```
 
 - **websocket-client**: WebSocket client library
 - **pyttsx3**: Text-to-speech engine
+- **SpeechRecognition**: Speech-to-text for voice questions
+- **pyaudio**: Microphone access
+- **openai**: AI-powered responses
 
-### Step 3: Launch the Extension
+### Step 3: Set OpenAI API Key (for AI responses)
+
+```powershell
+$env:OPENAI_API_KEY = "your-api-key-here"
+```
+
+Get your API key from: https://platform.openai.com/api-keys
+
+### Step 4: Launch the Extension
 
 1. Open the `AI-demo-director` folder in VS Code
 2. Press **F5** to start debugging
@@ -103,16 +136,35 @@ You should see a notification: *"AI Demo Director: WebSocket server started on p
 
 Press **F5** in VS Code to launch the Extension Development Host.
 
-### 2. Run the Demo Script
+### 2. Choose Your Mode
+
+#### Option A: Interactive Demo (Recommended) ⭐
+
+Scripted demo with voice Q&A - interrupt anytime to ask questions!
+
+```powershell
+python interactive_demo.py
+```
+
+**Example interaction:**
+- 🔊 AI: "This is the activate function which runs when the extension starts..."
+- 🎤 You: "What does createTextEditorDecorationType do?"
+- 🔊 AI: "Great question! createTextEditorDecorationType creates a reusable style for highlighting text. In our case, it defines the yellow background color for code highlights."
+- 🔊 AI: "Do you have any other questions?"
+- 🎤 You: "No, continue"
+- 🔊 AI: "Great, let's move on..." *(demo continues)*
+
+#### Option B: Scripted Demo (No Q&A)
 
 ```powershell
 python demo_with_voice.py
 ```
 
-You'll hear AI voice narration while VS Code:
-- Opens `extension.js`
-- Highlights key code sections
-- Scrolls automatically to each section
+#### Option C: Voice Q&A Only (No Demo)
+
+```powershell
+python voice_qa.py
+```
 
 ### 3. Expected Output
 
