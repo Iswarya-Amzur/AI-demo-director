@@ -141,11 +141,57 @@ class SidebarProvider {
             height: 60px;
             margin: 10px auto;
             font-size: 1.5em;
+            cursor: pointer;
+            border: none;
+            transition: all 0.2s ease;
+        }
+
+        .btn-mic:hover {
+            transform: scale(1.05);
+            opacity: 0.9;
+        }
+
+        .btn-mic:disabled {
+            background-color: #666;
+            cursor: not-allowed;
         }
 
         .btn-mic.listening {
             background-color: #f44336;
             animation: pulse 1s infinite;
+        }
+
+        .question-input-container {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .question-input {
+            flex: 1;
+            padding: 10px;
+            border: 1px solid var(--vscode-input-border);
+            background: var(--vscode-input-background);
+            color: var(--vscode-input-foreground);
+            border-radius: 4px;
+            font-size: 0.9em;
+        }
+
+        .question-input::placeholder {
+            color: var(--vscode-input-placeholderForeground);
+        }
+
+        .btn-send {
+            padding: 10px 16px;
+            background: var(--vscode-button-background);
+            color: var(--vscode-button-foreground);
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .btn-send:hover {
+            background: var(--vscode-button-hoverBackground);
         }
 
         @keyframes pulse {
@@ -341,9 +387,13 @@ class SidebarProvider {
 
     <!-- Voice Interaction -->
     <div class="section">
-        <div class="section-title">Voice Interaction</div>
-        <div class="voice-indicator" id="voiceIndicator">Click mic to ask a question</div>
-        <button id="micButton" class="btn-mic" onclick="toggleListening()">🎤</button>
+        <div class="section-title">Ask a Question</div>
+        <div class="voice-indicator" id="voiceIndicator">Type below or click mic to speak</div>
+        <button id="micButton" class="btn-mic" onclick="toggleListening()" title="Click to speak">🎤</button>
+        <div class="question-input-container">
+            <input type="text" id="questionInput" class="question-input" placeholder="Type your question here..." onkeypress="handleQuestionKeypress(event)" />
+            <button class="btn-send" onclick="sendTypedQuestion()">Ask</button>
+        </div>
     </div>
 
     <div class="settings-link">
@@ -360,36 +410,66 @@ class SidebarProvider {
         // Speech Recognition
         let recognition = null;
         let isListening = false;
+        let speechRecognitionSupported = false;
         
         // State
         let isPlaying = false;
         let isPaused = false;
 
         // Initialize speech recognition if available
-        if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
-            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            recognition = new SpeechRecognition();
-            recognition.continuous = false;
-            recognition.interimResults = false;
-            recognition.lang = 'en-US';
+        try {
+            if ('webkitSpeechRecognition' in window) {
+                recognition = new webkitSpeechRecognition();
+                speechRecognitionSupported = true;
+            } else if ('SpeechRecognition' in window) {
+                recognition = new SpeechRecognition();
+                speechRecognitionSupported = true;
+            }
+            
+            if (recognition) {
+                recognition.continuous = false;
+                recognition.interimResults = false;
+                recognition.lang = 'en-US';
 
-            recognition.onresult = (event) => {
-                const transcript = event.results[0][0].transcript;
-                console.log('Heard:', transcript);
-                updateVoiceIndicator('Heard: ' + transcript, '');
-                vscode.postMessage({ command: 'userQuestion', text: transcript });
-                stopListening();
-            };
+                recognition.onresult = (event) => {
+                    const transcript = event.results[0][0].transcript;
+                    console.log('Heard:', transcript);
+                    updateVoiceIndicator('Heard: ' + transcript, '');
+                    vscode.postMessage({ command: 'userQuestion', text: transcript });
+                    stopListening();
+                };
 
-            recognition.onerror = (event) => {
-                console.error('Speech recognition error:', event.error);
-                updateVoiceIndicator('Error: ' + event.error, '');
-                stopListening();
-            };
+                recognition.onerror = (event) => {
+                    console.error('Speech recognition error:', event.error);
+                    if (event.error === 'not-allowed') {
+                        updateVoiceIndicator('Microphone access denied. Use text input.', '');
+                    } else if (event.error === 'no-speech') {
+                        updateVoiceIndicator('No speech detected. Try again.', '');
+                    } else {
+                        updateVoiceIndicator('Voice error. Use text input below.', '');
+                    }
+                    stopListening();
+                };
 
-            recognition.onend = () => {
-                stopListening();
-            };
+                recognition.onend = () => {
+                    if (isListening) {
+                        stopListening();
+                    }
+                };
+            }
+        } catch (e) {
+            console.error('Speech recognition init error:', e);
+            speechRecognitionSupported = false;
+        }
+
+        // If speech recognition is not supported, update UI
+        if (!speechRecognitionSupported) {
+            document.addEventListener('DOMContentLoaded', () => {
+                const micBtn = document.getElementById('micButton');
+                if (micBtn) {
+                    micBtn.title = 'Voice input not supported in this environment. Use text input.';
+                }
+            });
         }
 
         // Handle messages from the extension
@@ -398,7 +478,11 @@ class SidebarProvider {
 
             switch (message.command) {
                 case 'speak':
-                    speak(message.text);
+                    speak(message.text, false);
+                    break;
+
+                case 'speakWithCallback':
+                    speak(message.text, true);
                     break;
 
                 case 'status':
@@ -438,29 +522,56 @@ class SidebarProvider {
         });
 
         // Text-to-Speech
-        function speak(text) {
+        function speak(text, sendAnswerCallback = false) {
             // Cancel any ongoing speech
             synth.cancel();
 
+            // Check if speech synthesis is available
+            if (!synth || !text) {
+                console.log('Speech synthesis not available or no text');
+                vscode.postMessage({ command: 'speechFinished' });
+                if (sendAnswerCallback) {
+                    vscode.postMessage({ command: 'answerSpoken' });
+                }
+                return;
+            }
+
             updateVoiceIndicator('Speaking...', 'speaking');
+            console.log('Starting speech:', text.substring(0, 50) + '...');
 
             const utterance = new SpeechSynthesisUtterance(text);
             utterance.rate = parseFloat(localStorage.getItem('voiceSpeed') || '1.0');
             utterance.pitch = 1;
             utterance.volume = 1;
 
+            utterance.onstart = () => {
+                console.log('Speech started');
+            };
+
             utterance.onend = () => {
-                updateVoiceIndicator('Click mic to ask a question', '');
+                console.log('Speech ended');
+                updateVoiceIndicator('Type below or click mic to respond', '');
                 vscode.postMessage({ command: 'speechFinished' });
+                
+                // If this was an answer to a question, notify extension
+                if (sendAnswerCallback) {
+                    vscode.postMessage({ command: 'answerSpoken' });
+                }
             };
 
             utterance.onerror = (event) => {
-                console.error('Speech error:', event);
+                console.error('Speech error:', event.error);
+                updateVoiceIndicator('Speech error: ' + event.error, '');
                 vscode.postMessage({ command: 'speechFinished' });
             };
 
             currentUtterance = utterance;
-            synth.speak(utterance);
+            
+            // Workaround for Chrome bug where speech doesn't start
+            // if there was a recent cancel
+            setTimeout(() => {
+                synth.speak(utterance);
+            }, 100);
         }
 
         // Speech-to-Text
@@ -473,8 +584,10 @@ class SidebarProvider {
         }
 
         function startListening() {
-            if (!recognition) {
-                updateVoiceIndicator('Speech recognition not supported', '');
+            if (!recognition || !speechRecognitionSupported) {
+                updateVoiceIndicator('Voice not supported. Use text input below.', '');
+                // Focus the text input instead
+                document.getElementById('questionInput').focus();
                 return;
             }
 
@@ -483,20 +596,25 @@ class SidebarProvider {
 
             isListening = true;
             document.getElementById('micButton').classList.add('listening');
-            updateVoiceIndicator('Listening...', 'listening');
+            updateVoiceIndicator('🎤 Listening... Speak now!', 'listening');
 
             try {
                 recognition.start();
             } catch (e) {
                 console.error('Error starting recognition:', e);
-                stopListening();
+                if (e.message && e.message.includes('already started')) {
+                    // Already listening, that's fine
+                } else {
+                    updateVoiceIndicator('Could not start mic. Use text input.', '');
+                    stopListening();
+                }
             }
         }
 
         function stopListening() {
             isListening = false;
             document.getElementById('micButton').classList.remove('listening');
-            updateVoiceIndicator('Click mic to ask a question', '');
+            updateVoiceIndicator('Type below or click mic to speak', '');
 
             if (recognition) {
                 try {
@@ -504,6 +622,25 @@ class SidebarProvider {
                 } catch (e) {
                     // Already stopped
                 }
+            }
+        }
+
+        // Text input for questions (fallback when mic doesn't work)
+        function handleQuestionKeypress(event) {
+            if (event.key === 'Enter') {
+                sendTypedQuestion();
+            }
+        }
+
+        function sendTypedQuestion() {
+            const input = document.getElementById('questionInput');
+            const question = input.value.trim();
+            
+            if (question) {
+                console.log('Sending question:', question);
+                updateVoiceIndicator('Question: ' + question, '');
+                vscode.postMessage({ command: 'userQuestion', text: question });
+                input.value = '';
             }
         }
 

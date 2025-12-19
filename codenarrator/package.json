@@ -65,16 +65,26 @@
       },
       {
         "command": "codenarrator.setApiKey",
-        "title": "CodeNarrator: Set OpenAI API Key"
+        "title": "CodeNarrator: Set API Key"
       }
     ],
     "configuration": {
       "title": "CodeNarrator AI",
       "properties": {
-        "codenarrator.openaiApiKey": {
+        "codenarrator.aiProvider": {
+          "type": "string",
+          "default": "groq",
+          "enum": ["openai", "groq"],
+          "enumDescriptions": [
+            "Use OpenAI API (gpt-4o model)",
+            "Use Groq API (llama-3.3-70b-versatile model) - Fast & Free tier available"
+          ],
+          "description": "Choose your AI provider"
+        },
+        "codenarrator.apiKey": {
           "type": "string",
           "default": "",
-          "description": "Your OpenAI API key for generating demo scripts"
+          "description": "Your API key (OpenAI or Groq depending on provider setting)"
         },
         "codenarrator.voiceSpeed": {
           "type": "number",

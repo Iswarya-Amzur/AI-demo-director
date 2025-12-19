@@ -45,6 +45,7 @@ class DemoPlayer {
         this.highlightDecoration = null;
         this.speechFinishedResolver = null;
         this.autoAdvance = true;
+        this.waitingForStepSpeech = false; // Track if we're waiting for step speech
     }
     setHighlightDecoration(decoration) {
         this.highlightDecoration = decoration;
@@ -63,11 +64,13 @@ class DemoPlayer {
         this.currentStepIndex = 0;
         this.autoAdvance = vscode.workspace.getConfiguration('codenarrator').get('autoAdvance') ?? true;
         // Introduction
+        this.waitingForStepSpeech = true;
         sidebar.postMessage({
             command: 'speak',
             text: `Welcome to the ${script.projectName} walkthrough. ${script.summary} Let's begin!`
         });
         await this.waitForSpeech();
+        this.waitingForStepSpeech = false;
         // Play through each step
         for (let i = 0; i < script.steps.length; i++) {
             if (!this.isPlaying)
@@ -143,8 +146,13 @@ class DemoPlayer {
                 command: 'speak',
                 text: step.speechText
             });
-            // 5. Wait for speech to finish
+            // 5. Wait for speech to finish (mark that we're waiting for step speech)
+            this.waitingForStepSpeech = true;
             await this.waitForSpeech();
+            this.waitingForStepSpeech = false;
+            // If we're not playing anymore, exit
+            if (!this.isPlaying)
+                return;
             // Small pause between steps
             await this.sleep(500);
         }
@@ -157,19 +165,24 @@ class DemoPlayer {
      */
     waitForSpeech() {
         return new Promise((resolve) => {
-            if (this.autoAdvance) {
-                this.speechFinishedResolver = resolve;
-            }
-            else {
-                // If not auto-advancing, resolve immediately but we'll wait for user
-                this.speechFinishedResolver = resolve;
-            }
+            this.speechFinishedResolver = resolve;
         });
     }
     /**
      * Called when webview signals speech finished
+     * Only resolve if we're actually waiting for step speech (not Q&A speech)
      */
     onSpeechFinished() {
+        // Only advance if we're waiting for step speech and not paused
+        if (this.speechFinishedResolver && this.waitingForStepSpeech && !this.isPaused) {
+            this.speechFinishedResolver();
+            this.speechFinishedResolver = null;
+        }
+    }
+    /**
+     * Force resolve the speech promise (used by nextStep)
+     */
+    forceResolveSpeech() {
         if (this.speechFinishedResolver) {
             this.speechFinishedResolver();
             this.speechFinishedResolver = null;
@@ -198,15 +211,25 @@ class DemoPlayer {
      */
     pause() {
         this.isPaused = true;
+        this.waitingForStepSpeech = false; // Stop waiting for step speech when paused
         this.sidebarProvider?.postMessage({ command: 'demoPaused' });
     }
     /**
-     * Resume the demo
+     * Resume the demo - continues from current step
      */
     resume() {
+        if (!this.isPaused)
+            return;
         this.isPaused = false;
         this.sidebarProvider?.postMessage({ command: 'demoResumed' });
-        this.onSpeechFinished(); // Continue from where we paused
+        // The playStep is blocked on waitForSpeech() because speech was interrupted
+        // We need to let it complete so the loop can continue
+        // The loop will advance to the next step after this
+        // First resolve any blocked promise to unblock the loop
+        this.forceResolveSpeech();
+        // Note: This will cause the current step to complete and move to next step
+        // The step's speech was already interrupted when paused, 
+        // so moving to the next step is the correct behavior
     }
     /**
      * Stop the demo completely

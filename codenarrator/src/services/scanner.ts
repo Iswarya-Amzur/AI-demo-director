@@ -4,14 +4,37 @@ import * as fs from 'fs';
 import OpenAI from 'openai';
 import { DemoScript, DemoStep, ProjectAnalysis, FileInfo, UserDemoStep } from '../types';
 
+// Provider configurations
+const PROVIDERS = {
+    openai: {
+        baseURL: 'https://api.openai.com/v1',
+        model: 'gpt-4o'
+    },
+    groq: {
+        baseURL: 'https://api.groq.com/openai/v1',
+        model: 'llama-3.3-70b-versatile'
+    }
+};
+
 export class Scanner {
     private openai: OpenAI | null = null;
+    private model: string = 'gpt-4o';
 
     /**
      * Generate a complete demo script by analyzing the codebase
      */
     async generateDemoScript(rootPath: string, apiKey: string): Promise<DemoScript> {
-        this.openai = new OpenAI({ apiKey });
+        // Get provider configuration
+        const provider = vscode.workspace.getConfiguration('codenarrator').get<string>('aiProvider') || 'groq';
+        const config = PROVIDERS[provider as keyof typeof PROVIDERS] || PROVIDERS.groq;
+        
+        this.model = config.model;
+        this.openai = new OpenAI({ 
+            apiKey,
+            baseURL: config.baseURL
+        });
+
+        console.log(`Using ${provider} with model ${this.model}`);
 
         // Step 1: Analyze project structure
         console.log('Analyzing project structure...');
@@ -174,7 +197,7 @@ export class Scanner {
         if (!this.openai) throw new Error('OpenAI not initialized');
 
         const response = await this.openai.chat.completions.create({
-            model: 'gpt-4o',
+            model: this.model,
             messages: [
                 {
                     role: 'system',
@@ -253,7 +276,7 @@ ${fileTree}`
         });
 
         const response = await this.openai.chat.completions.create({
-            model: 'gpt-4o',
+            model: this.model,
             messages: [
                 {
                     role: 'system',
@@ -320,7 +343,7 @@ ${filesPrompt}`
         if (!this.openai) throw new Error('OpenAI not initialized');
 
         const response = await this.openai.chat.completions.create({
-            model: 'gpt-4o',
+            model: this.model,
             messages: [
                 {
                     role: 'system',
@@ -379,10 +402,17 @@ Frameworks: ${analysis.frameworks.join(', ')}`
      * Answer a user's question with context
      */
     async answerQuestion(question: string, context: any, apiKey: string): Promise<string> {
-        const openai = new OpenAI({ apiKey });
+        // Get provider configuration
+        const provider = vscode.workspace.getConfiguration('codenarrator').get<string>('aiProvider') || 'groq';
+        const config = PROVIDERS[provider as keyof typeof PROVIDERS] || PROVIDERS.groq;
+        
+        const openai = new OpenAI({ 
+            apiKey,
+            baseURL: config.baseURL
+        });
 
         const response = await openai.chat.completions.create({
-            model: 'gpt-4o',
+            model: config.model,
             messages: [
                 {
                     role: 'system',

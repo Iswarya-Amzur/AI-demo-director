@@ -9,6 +9,7 @@ let sidebarProvider: SidebarProvider;
 let scanner: Scanner;
 let demoPlayer: DemoPlayer;
 let browserDemo: BrowserDemo;
+let waitingForContinue = false;
 
 export function activate(context: vscode.ExtensionContext) {
     console.log('CodeNarrator AI is now active!');
@@ -95,6 +96,16 @@ async function handleWebviewMessage(message: any, context: vscode.ExtensionConte
             await handleUserQuestion(message.text);
             break;
 
+        case 'answerSpoken':
+            // After answer is spoken, ask if user wants to continue
+            if (waitingForContinue) {
+                sidebarProvider.postMessage({ 
+                    command: 'speak', 
+                    text: 'Would you like me to continue with the demo? Say yes or type continue.' 
+                });
+            }
+            break;
+
         case 'speechFinished':
             demoPlayer.onSpeechFinished();
             break;
@@ -129,11 +140,12 @@ async function generateDemo(context: vscode.ExtensionContext): Promise<void> {
     }
 
     const rootPath = workspaceFolders[0].uri.fsPath;
-    const apiKey = vscode.workspace.getConfiguration('codenarrator').get<string>('openaiApiKey');
+    const apiKey = vscode.workspace.getConfiguration('codenarrator').get<string>('apiKey');
+    const provider = vscode.workspace.getConfiguration('codenarrator').get<string>('aiProvider') || 'groq';
 
     if (!apiKey) {
         const setKey = await vscode.window.showErrorMessage(
-            'OpenAI API key not configured.',
+            `API key not configured. Please set your ${provider === 'groq' ? 'Groq' : 'OpenAI'} API key.`,
             'Set API Key'
         );
         if (setKey) {
@@ -222,17 +234,40 @@ function stopDemo(): void {
 }
 
 async function handleUserQuestion(question: string): Promise<void> {
-    const apiKey = vscode.workspace.getConfiguration('codenarrator').get<string>('openaiApiKey');
+    const apiKey = vscode.workspace.getConfiguration('codenarrator').get<string>('apiKey');
     
     if (!apiKey) {
         sidebarProvider.postMessage({ 
             command: 'speak', 
-            text: 'Please configure your OpenAI API key first.' 
+            text: 'Please configure your API key first.' 
         });
         return;
     }
 
-    // Pause the demo
+    // Check if user is responding to "continue?" prompt
+    const lowerQuestion = question.toLowerCase().trim();
+    const continueKeywords = ['yes', 'continue', 'resume', 'go ahead', 'proceed', 'next', 'ok', 'okay', 'sure', 'yep', 'yeah'];
+    
+    if (waitingForContinue && continueKeywords.some(kw => lowerQuestion.includes(kw))) {
+        waitingForContinue = false;
+        sidebarProvider.postMessage({ command: 'status', text: 'Resuming demo...', type: 'info' });
+        demoPlayer.resume();  // resume() will speak and continue
+        return;
+    }
+
+    // Check if user wants to stop
+    const stopKeywords = ['no', 'stop', 'pause', 'wait', 'hold on', 'nope'];
+    if (waitingForContinue && stopKeywords.some(kw => lowerQuestion.includes(kw))) {
+        waitingForContinue = false;
+        sidebarProvider.postMessage({ command: 'speak', text: 'Okay, demo is paused. Ask me anything or click play when ready.' });
+        sidebarProvider.postMessage({ command: 'status', text: 'Demo paused. Ask a question or click play.', type: 'info' });
+        return;
+    }
+
+    // It's a real question - reset the waiting flag
+    waitingForContinue = false;
+
+    // Pause the demo if playing
     demoPlayer.pause();
     sidebarProvider.postMessage({ command: 'status', text: 'Thinking...', type: 'info' });
 
@@ -243,40 +278,40 @@ async function handleUserQuestion(question: string): Promise<void> {
         // Query AI for answer
         const answer = await scanner.answerQuestion(question, context, apiKey);
         
-        // Speak the answer
-        sidebarProvider.postMessage({ command: 'speak', text: answer });
+        // Set flag to ask about continuing after answer is spoken
+        waitingForContinue = true;
         
-        // After answer, ask if ready to continue
-        setTimeout(() => {
-            sidebarProvider.postMessage({ 
-                command: 'speak', 
-                text: 'Would you like me to continue with the demo?' 
-            });
-        }, 500);
+        // Speak the answer (webview will send 'answerSpoken' when done)
+        sidebarProvider.postMessage({ command: 'speakWithCallback', text: answer });
+        sidebarProvider.postMessage({ command: 'status', text: 'Answering your question...', type: 'info' });
 
     } catch (error: any) {
         console.error('Error answering question:', error);
         sidebarProvider.postMessage({ 
             command: 'speak', 
-            text: 'Sorry, I had trouble understanding that. Please try again.' 
+            text: 'Sorry, I had trouble answering that. Please try again.' 
         });
+        sidebarProvider.postMessage({ command: 'status', text: 'Error answering question', type: 'error' });
     }
 }
 
 async function setApiKey(): Promise<void> {
+    const provider = vscode.workspace.getConfiguration('codenarrator').get<string>('aiProvider') || 'groq';
+    const providerName = provider === 'groq' ? 'Groq' : 'OpenAI';
+    
     const apiKey = await vscode.window.showInputBox({
-        prompt: 'Enter your OpenAI API Key',
+        prompt: `Enter your ${providerName} API Key`,
         password: true,
-        placeHolder: 'sk-...'
+        placeHolder: provider === 'groq' ? 'gsk_...' : 'sk-...'
     });
 
     if (apiKey) {
         await vscode.workspace.getConfiguration('codenarrator').update(
-            'openaiApiKey',
+            'apiKey',
             apiKey,
             vscode.ConfigurationTarget.Global
         );
-        vscode.window.showInformationMessage('API Key saved successfully!');
+        vscode.window.showInformationMessage(`${providerName} API Key saved successfully!`);
     }
 }
 
