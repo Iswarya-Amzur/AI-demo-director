@@ -126,6 +126,20 @@ async function handleWebviewMessage(message: any, context: vscode.ExtensionConte
             demoPlayer.resume();
             break;
 
+        case 'transcribeAudio':
+            await transcribeAudio(message.audioData, message.mimeType);
+            break;
+
+        case 'startRecording':
+            // VS Code webview doesn't support microphone access
+            // Use VS Code's input box as a reliable alternative
+            await promptVoiceInput();
+            break;
+
+        case 'stopRecording':
+            // No-op since we use input box instead
+            break;
+
         case 'ready':
             console.log('Webview is ready');
             break;
@@ -292,6 +306,117 @@ async function handleUserQuestion(question: string): Promise<void> {
             text: 'Sorry, I had trouble answering that. Please try again.' 
         });
         sidebarProvider.postMessage({ command: 'status', text: 'Error answering question', type: 'error' });
+    }
+}
+
+/**
+ * Prompt for voice input using VS Code's input box
+ * (VS Code webview sandbox prevents direct microphone access)
+ */
+async function promptVoiceInput(): Promise<void> {
+    // Notify webview that we're using text input
+    sidebarProvider.postMessage({ 
+        command: 'micNotAvailable', 
+        text: 'Microphone not available in VS Code sidebar. Please use the text input below.' 
+    });
+
+    // Show VS Code's input box for the question
+    const question = await vscode.window.showInputBox({
+        prompt: 'Ask a question about the code',
+        placeHolder: 'Type your question here...',
+        ignoreFocusOut: true
+    });
+
+    if (question && question.trim()) {
+        await handleUserQuestion(question.trim());
+    } else {
+        sidebarProvider.postMessage({ 
+            command: 'status', 
+            text: 'No question entered. Use the text input in the sidebar.', 
+            type: 'info' 
+        });
+    }
+}
+
+/**
+ * Transcribe audio using Groq/OpenAI Whisper API
+ */
+async function transcribeAudio(audioData: string, mimeType: string): Promise<void> {
+    const apiKey = vscode.workspace.getConfiguration('codenarrator').get<string>('apiKey');
+    const provider = vscode.workspace.getConfiguration('codenarrator').get<string>('aiProvider') || 'groq';
+    
+    if (!apiKey) {
+        sidebarProvider.postMessage({ 
+            command: 'transcriptionResult', 
+            error: 'API key not configured' 
+        });
+        return;
+    }
+
+    try {
+        // Convert base64 to buffer
+        const audioBuffer = Buffer.from(audioData, 'base64');
+        
+        // Create form data for the API
+        const FormData = require('form-data');
+        const form = new FormData();
+        
+        // Append audio file
+        form.append('file', audioBuffer, {
+            filename: 'audio.webm',
+            contentType: mimeType || 'audio/webm'
+        });
+        form.append('model', 'whisper-large-v3');
+        form.append('response_format', 'json');
+        form.append('language', 'en');
+
+        // Determine API endpoint
+        const baseUrl = provider === 'groq' 
+            ? 'https://api.groq.com/openai/v1'
+            : 'https://api.openai.com/v1';
+
+        // Make API request
+        const response = await fetch(`${baseUrl}/audio/transcriptions`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${apiKey}`,
+                ...form.getHeaders()
+            },
+            body: form
+        });
+
+        if (!response.ok) {
+            const errorText = await response.text();
+            console.error('Whisper API error:', errorText);
+            sidebarProvider.postMessage({ 
+                command: 'transcriptionResult', 
+                error: `API error: ${response.status}` 
+            });
+            return;
+        }
+
+        const result = await response.json() as { text?: string };
+        const transcription = result.text?.trim();
+
+        if (transcription) {
+            console.log('Transcription:', transcription);
+            sidebarProvider.postMessage({ 
+                command: 'transcriptionResult', 
+                text: transcription 
+            });
+        } else {
+            sidebarProvider.postMessage({ 
+                command: 'transcriptionResult', 
+                error: 'No speech detected' 
+            });
+        }
+
+    } catch (error: any) {
+        console.error('Transcription error:', error);
+        sidebarProvider.postMessage({ 
+            command: 'transcriptionResult', 
+            error: error.message || 'Transcription failed' 
+        });
     }
 }
 

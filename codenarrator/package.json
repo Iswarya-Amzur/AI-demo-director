@@ -74,7 +74,10 @@
         "codenarrator.aiProvider": {
           "type": "string",
           "default": "groq",
-          "enum": ["openai", "groq"],
+          "enum": [
+            "openai",
+            "groq"
+          ],
           "enumDescriptions": [
             "Use OpenAI API (gpt-4o model)",
             "Use Groq API (llama-3.3-70b-versatile model) - Fast & Free tier available"
@@ -88,9 +91,9 @@
         },
         "codenarrator.voiceSpeed": {
           "type": "number",
-          "default": 1.0,
+          "default": 1,
           "minimum": 0.5,
-          "maximum": 2.0,
+          "maximum": 2,
           "description": "Speech speed (0.5 = slow, 1.0 = normal, 2.0 = fast)"
         },
         "codenarrator.autoAdvance": {
@@ -118,10 +121,12 @@
     "lint": "eslint src --ext ts"
   },
   "dependencies": {
+    "form-data": "^4.0.5",
     "openai": "^4.20.0",
     "playwright": "^1.40.0"
   },
   "devDependencies": {
+    "@types/form-data": "^2.2.1",
     "@types/node": "^18.x",
     "@types/vscode": "^1.74.0",
     "@typescript-eslint/eslint-plugin": "^6.0.0",

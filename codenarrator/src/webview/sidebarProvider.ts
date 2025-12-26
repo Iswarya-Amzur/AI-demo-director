@@ -422,70 +422,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         const synth = window.speechSynthesis;
         let currentUtterance = null;
         
-        // Speech Recognition
-        let recognition = null;
-        let isListening = false;
-        let speechRecognitionSupported = false;
+        // Audio Recording state (handled by extension host)
+        let isRecording = false;
         
         // State
         let isPlaying = false;
         let isPaused = false;
-
-        // Initialize speech recognition if available
-        try {
-            if ('webkitSpeechRecognition' in window) {
-                recognition = new webkitSpeechRecognition();
-                speechRecognitionSupported = true;
-            } else if ('SpeechRecognition' in window) {
-                recognition = new SpeechRecognition();
-                speechRecognitionSupported = true;
-            }
-            
-            if (recognition) {
-                recognition.continuous = false;
-                recognition.interimResults = false;
-                recognition.lang = 'en-US';
-
-                recognition.onresult = (event) => {
-                    const transcript = event.results[0][0].transcript;
-                    console.log('Heard:', transcript);
-                    updateVoiceIndicator('Heard: ' + transcript, '');
-                    vscode.postMessage({ command: 'userQuestion', text: transcript });
-                    stopListening();
-                };
-
-                recognition.onerror = (event) => {
-                    console.error('Speech recognition error:', event.error);
-                    if (event.error === 'not-allowed') {
-                        updateVoiceIndicator('Microphone access denied. Use text input.', '');
-                    } else if (event.error === 'no-speech') {
-                        updateVoiceIndicator('No speech detected. Try again.', '');
-                    } else {
-                        updateVoiceIndicator('Voice error. Use text input below.', '');
-                    }
-                    stopListening();
-                };
-
-                recognition.onend = () => {
-                    if (isListening) {
-                        stopListening();
-                    }
-                };
-            }
-        } catch (e) {
-            console.error('Speech recognition init error:', e);
-            speechRecognitionSupported = false;
-        }
-
-        // If speech recognition is not supported, update UI
-        if (!speechRecognitionSupported) {
-            document.addEventListener('DOMContentLoaded', () => {
-                const micBtn = document.getElementById('micButton');
-                if (micBtn) {
-                    micBtn.title = 'Voice input not supported in this environment. Use text input.';
-                }
-            });
-        }
 
         // Handle messages from the extension
         window.addEventListener('message', event => {
@@ -532,6 +474,27 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
                 case 'demoResumed':
                     isPaused = false;
                     document.getElementById('playPauseBtn').textContent = '⏸️';
+                    break;
+
+                case 'transcriptionResult':
+                    // Received transcription from Whisper API
+                    if (message.text) {
+                        updateVoiceIndicator('You said: ' + message.text, '');
+                        vscode.postMessage({ command: 'userQuestion', text: message.text });
+                    } else if (message.error) {
+                        updateVoiceIndicator('Transcription failed: ' + message.error, '');
+                    }
+                    // Reset mic button state
+                    isRecording = false;
+                    document.getElementById('micButton').classList.remove('listening');
+                    break;
+
+                case 'micNotAvailable':
+                    // Microphone not available in VS Code webview
+                    updateVoiceIndicator(message.text || 'Mic not available. Use text input.', '');
+                    isRecording = false;
+                    document.getElementById('micButton').classList.remove('listening');
+                    document.getElementById('questionInput').focus();
                     break;
             }
         });
@@ -589,54 +552,20 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             }, 100);
         }
 
-        // Speech-to-Text
+        // Voice Recording - delegates to extension host
         function toggleListening() {
-            if (isListening) {
-                stopListening();
+            if (isRecording) {
+                // Stop recording
+                isRecording = false;
+                document.getElementById('micButton').classList.remove('listening');
+                updateVoiceIndicator('Stopping recording...', '');
+                vscode.postMessage({ command: 'stopRecording' });
             } else {
-                startListening();
-            }
-        }
-
-        function startListening() {
-            if (!recognition || !speechRecognitionSupported) {
-                updateVoiceIndicator('Voice not supported. Use text input below.', '');
-                // Focus the text input instead
-                document.getElementById('questionInput').focus();
-                return;
-            }
-
-            // Pause any ongoing speech
-            synth.cancel();
-
-            isListening = true;
-            document.getElementById('micButton').classList.add('listening');
-            updateVoiceIndicator('🎤 Listening... Speak now!', 'listening');
-
-            try {
-                recognition.start();
-            } catch (e) {
-                console.error('Error starting recognition:', e);
-                if (e.message && e.message.includes('already started')) {
-                    // Already listening, that's fine
-                } else {
-                    updateVoiceIndicator('Could not start mic. Use text input.', '');
-                    stopListening();
-                }
-            }
-        }
-
-        function stopListening() {
-            isListening = false;
-            document.getElementById('micButton').classList.remove('listening');
-            updateVoiceIndicator('Type below or click mic to speak', '');
-
-            if (recognition) {
-                try {
-                    recognition.stop();
-                } catch (e) {
-                    // Already stopped
-                }
+                // Start recording
+                isRecording = true;
+                document.getElementById('micButton').classList.add('listening');
+                updateVoiceIndicator('🎤 Starting microphone...', 'listening');
+                vscode.postMessage({ command: 'startRecording' });
             }
         }
 

@@ -69,4 +69,5 @@ export interface WebviewMessage {
     message?: string;
     currentStep?: number;
     totalSteps?: number;
+    error?: string;
 }
