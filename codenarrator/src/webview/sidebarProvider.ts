@@ -65,7 +65,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob: mediastream:;">
     <title>CodeNarrator AI</title>
     <style>
         * {
@@ -405,6 +405,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         <div class="section-title">Ask a Question</div>
         <div class="voice-indicator" id="voiceIndicator">Type below or click mic to speak</div>
         <button id="micButton" class="btn-mic" onclick="toggleListening()" title="Click to speak">🎤</button>
+        <div id="micStatus" style="text-align: center; font-size: 0.8em; color: var(--vscode-descriptionForeground); margin-bottom: 10px;">
+            Click mic or use text input below
+        </div>
         <div class="question-input-container">
             <input type="text" id="questionInput" class="question-input" placeholder="Type your question here..." onkeypress="handleQuestionKeypress(event)" />
             <button class="btn-send" onclick="sendTypedQuestion()">Ask</button>
@@ -478,22 +481,24 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
                 case 'transcriptionResult':
                     // Received transcription from Whisper API
+                    const micStatus = document.getElementById('micStatus');
                     if (message.text) {
                         updateVoiceIndicator('You said: ' + message.text, '');
+                        micStatus.textContent = 'Transcription successful!';
                         vscode.postMessage({ command: 'userQuestion', text: message.text });
                     } else if (message.error) {
                         updateVoiceIndicator('Transcription failed: ' + message.error, '');
+                        micStatus.textContent = 'Error: ' + message.error;
                     }
                     // Reset mic button state
-                    isRecording = false;
-                    document.getElementById('micButton').classList.remove('listening');
+                    stopRecordingUI();
                     break;
 
                 case 'micNotAvailable':
                     // Microphone not available in VS Code webview
                     updateVoiceIndicator(message.text || 'Mic not available. Use text input.', '');
-                    isRecording = false;
-                    document.getElementById('micButton').classList.remove('listening');
+                    document.getElementById('micStatus').textContent = 'Use text input below';
+                    stopRecordingUI();
                     document.getElementById('questionInput').focus();
                     break;
             }
@@ -552,21 +557,122 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
             }, 100);
         }
 
-        // Voice Recording - delegates to extension host
-        function toggleListening() {
+        // Voice Recording - attempts browser MediaRecorder, falls back to extension host
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let recordingStream = null;
+
+        async function toggleListening() {
             if (isRecording) {
                 // Stop recording
-                isRecording = false;
-                document.getElementById('micButton').classList.remove('listening');
-                updateVoiceIndicator('Stopping recording...', '');
-                vscode.postMessage({ command: 'stopRecording' });
+                stopRecording();
             } else {
+                // Try to start recording
+                await startRecording();
+            }
+        }
+
+        async function startRecording() {
+            const micButton = document.getElementById('micButton');
+            const micStatus = document.getElementById('micStatus');
+
+            // First, try the browser's MediaRecorder API
+            try {
+                // Check if getUserMedia is available
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error('MediaDevices API not available');
+                }
+
+                micStatus.textContent = 'Requesting microphone access...';
+                
+                // Request microphone access
+                recordingStream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: {
+                        channelCount: 1,
+                        sampleRate: 16000,
+                        echoCancellation: true,
+                        noiseSuppression: true
+                    } 
+                });
+
+                // Create MediaRecorder
+                const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') 
+                    ? 'audio/webm;codecs=opus' 
+                    : 'audio/webm';
+                    
+                mediaRecorder = new MediaRecorder(recordingStream, { mimeType });
+                audioChunks = [];
+
+                mediaRecorder.ondataavailable = (event) => {
+                    if (event.data.size > 0) {
+                        audioChunks.push(event.data);
+                    }
+                };
+
+                mediaRecorder.onstop = async () => {
+                    micStatus.textContent = 'Processing audio...';
+                    
+                    // Convert to base64 and send to extension
+                    const audioBlob = new Blob(audioChunks, { type: mimeType });
+                    const reader = new FileReader();
+                    
+                    reader.onloadend = () => {
+                        const base64Audio = reader.result.split(',')[1];
+                        vscode.postMessage({ 
+                            command: 'transcribeAudio', 
+                            audioData: base64Audio,
+                            mimeType: mimeType
+                        });
+                    };
+                    
+                    reader.readAsDataURL(audioBlob);
+                    
+                    // Clean up stream
+                    if (recordingStream) {
+                        recordingStream.getTracks().forEach(track => track.stop());
+                        recordingStream = null;
+                    }
+                };
+
+                mediaRecorder.onerror = (event) => {
+                    console.error('MediaRecorder error:', event.error);
+                    micStatus.textContent = 'Recording error. Use text input.';
+                    stopRecordingUI();
+                };
+
                 // Start recording
+                mediaRecorder.start(100); // Collect data every 100ms
                 isRecording = true;
-                document.getElementById('micButton').classList.add('listening');
-                updateVoiceIndicator('🎤 Starting microphone...', 'listening');
+                micButton.classList.add('listening');
+                updateVoiceIndicator('🎤 Recording... Click to stop', 'listening');
+                micStatus.textContent = 'Recording... Click mic again to stop';
+                
+            } catch (error) {
+                console.log('Browser audio recording not available:', error.message);
+                
+                // Microphone access denied or not available in VS Code webview
+                // Fall back to VS Code's input method
+                micStatus.textContent = 'Mic not available. Opening text input...';
+                updateVoiceIndicator('Mic not available in VS Code sidebar', '');
+                
+                // Tell extension to use alternative input method
                 vscode.postMessage({ command: 'startRecording' });
             }
+        }
+
+        function stopRecording() {
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+            }
+            stopRecordingUI();
+        }
+
+        function stopRecordingUI() {
+            isRecording = false;
+            const micButton = document.getElementById('micButton');
+            const micStatus = document.getElementById('micStatus');
+            micButton.classList.remove('listening');
+            micStatus.textContent = 'Click mic or use text input below';
         }
 
         // Text input for questions (fallback when mic doesn't work)

@@ -30,6 +30,7 @@ export interface DemoScript {
     summary: string;
     steps: DemoStep[];
     userSteps?: UserDemoStep[];
+    detectedPort?: number;
 }
 
 export interface FileInfo {
@@ -49,6 +50,7 @@ export interface ProjectAnalysis {
     entryPoints: string[];
     keyFiles: string[];
     structure: string;
+    detectedPort?: number;
 }
 
 export interface CodeContext {
@@ -70,4 +72,8 @@ export interface WebviewMessage {
     currentStep?: number;
     totalSteps?: number;
     error?: string;
+    /** Detected language from speech-to-text */
+    language?: string;
+    /** Audio duration in seconds */
+    duration?: number;
 }

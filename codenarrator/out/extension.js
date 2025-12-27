@@ -40,10 +40,16 @@ const sidebarProvider_1 = require("./webview/sidebarProvider");
 const scanner_1 = require("./services/scanner");
 const demoPlayer_1 = require("./services/demoPlayer");
 const browserDemo_1 = require("./services/browserDemo");
+const whisperService_1 = require("./services/whisperService");
+const voiceInputService_1 = require("./services/voiceInputService");
+const audioRecorderService_1 = require("./services/audioRecorderService");
 let sidebarProvider;
 let scanner;
 let demoPlayer;
 let browserDemo;
+let whisperService;
+let voiceInputService;
+let audioRecorderService;
 let waitingForContinue = false;
 function activate(context) {
     console.log('CodeNarrator AI is now active!');
@@ -51,6 +57,11 @@ function activate(context) {
     scanner = new scanner_1.Scanner();
     demoPlayer = new demoPlayer_1.DemoPlayer();
     browserDemo = new browserDemo_1.BrowserDemo();
+    whisperService = new whisperService_1.WhisperService();
+    voiceInputService = new voiceInputService_1.VoiceInputService();
+    audioRecorderService = new audioRecorderService_1.AudioRecorderService();
+    // Add audio recorder to disposables
+    context.subscriptions.push({ dispose: () => audioRecorderService.dispose() });
     // Register Sidebar Webview Provider
     sidebarProvider = new sidebarProvider_1.SidebarProvider(context.extensionUri);
     context.subscriptions.push(vscode.window.registerWebviewViewProvider('codeNarratorSidebar', sidebarProvider, {
@@ -73,6 +84,8 @@ function activate(context) {
         stopDemo();
     }), vscode.commands.registerCommand('codenarrator.setApiKey', async () => {
         await setApiKey();
+    }), vscode.commands.registerCommand('codenarrator.setupVoice', async () => {
+        await setupVoiceInput();
     }));
     // Create highlight decoration type
     demoPlayer.setHighlightDecoration(vscode.window.createTextEditorDecorationType({
@@ -111,6 +124,7 @@ async function handleWebviewMessage(message, context) {
             break;
         case 'speechFinished':
             demoPlayer.onSpeechFinished();
+            browserDemo.onSpeechFinished();
             break;
         case 'nextStep':
             demoPlayer.nextStep();
@@ -128,12 +142,11 @@ async function handleWebviewMessage(message, context) {
             await transcribeAudio(message.audioData, message.mimeType);
             break;
         case 'startRecording':
-            // VS Code webview doesn't support microphone access
-            // Use VS Code's input box as a reliable alternative
+            // Use VS Code's native voice input (requires VS Code Speech extension)
             await promptVoiceInput();
             break;
         case 'stopRecording':
-            // No-op since we use input box instead
+            // Handled by VS Code Speech extension
             break;
         case 'ready':
             console.log('Webview is ready');
@@ -202,11 +215,42 @@ async function startDevDemo(context) {
 }
 async function startUserDemo(context) {
     const demoScript = context.workspaceState.get('demoScript');
-    const appUrl = vscode.workspace.getConfiguration('codenarrator').get('appUrl') || 'http://localhost:3000';
-    if (!demoScript || demoScript.userSteps?.length === 0) {
-        vscode.window.showWarningMessage('No end-user demo steps found in the script.');
+    const configuredUrl = vscode.workspace.getConfiguration('codenarrator').get('appUrl');
+    if (!demoScript) {
+        vscode.window.showWarningMessage('No demo script found. Please generate a demo first.');
         return;
     }
+    if (!demoScript.userSteps || demoScript.userSteps.length === 0) {
+        vscode.window.showWarningMessage('No end-user demo steps found. This project may not be a web application, or regenerate the demo.');
+        return;
+    }
+    // Determine the app URL - priority: detected port > configured URL > ask user
+    let appUrl;
+    if (demoScript.detectedPort) {
+        appUrl = `http://localhost:${demoScript.detectedPort}`;
+        console.log(`Using detected port: ${demoScript.detectedPort}`);
+    }
+    else if (configuredUrl && configuredUrl !== 'http://localhost:3000') {
+        appUrl = configuredUrl;
+        console.log(`Using configured URL: ${appUrl}`);
+    }
+    else {
+        // Ask user for the correct URL/port
+        const userInput = await vscode.window.showInputBox({
+            prompt: 'Enter the URL where your application is running',
+            value: configuredUrl || 'http://localhost:3000',
+            placeHolder: 'http://localhost:3000 or http://localhost:8080',
+            ignoreFocusOut: true
+        });
+        if (!userInput) {
+            vscode.window.showWarningMessage('End-User Demo cancelled.');
+            return;
+        }
+        appUrl = userInput.trim();
+        // Save for next time
+        await vscode.workspace.getConfiguration('codenarrator').update('appUrl', appUrl, vscode.ConfigurationTarget.Workspace);
+    }
+    vscode.window.showInformationMessage(`Starting End-User Demo at ${appUrl}`);
     sidebarProvider.postMessage({ command: 'demoStarted', mode: 'enduser' });
     // Start browser demo
     await browserDemo.play(demoScript, sidebarProvider, appUrl);
@@ -269,102 +313,136 @@ async function handleUserQuestion(question) {
     }
 }
 /**
- * Prompt for voice input using VS Code's input box
- * (VS Code webview sandbox prevents direct microphone access)
+ * Prompt for voice input using VS Code Speech or fallback to text input
  */
 async function promptVoiceInput() {
-    // Notify webview that we're using text input
-    sidebarProvider.postMessage({
-        command: 'micNotAvailable',
-        text: 'Microphone not available in VS Code sidebar. Please use the text input below.'
-    });
-    // Show VS Code's input box for the question
-    const question = await vscode.window.showInputBox({
-        prompt: 'Ask a question about the code',
-        placeHolder: 'Type your question here...',
-        ignoreFocusOut: true
-    });
-    if (question && question.trim()) {
-        await handleUserQuestion(question.trim());
-    }
-    else {
+    // Check if VS Code Speech extension is installed
+    const voiceStatus = await voiceInputService.getVoiceStatus();
+    if (voiceStatus.speechExtensionInstalled) {
+        // VS Code Speech is available
         sidebarProvider.postMessage({
             command: 'status',
-            text: 'No question entered. Use the text input in the sidebar.',
+            text: '🎤 Speak now! (Input box will open with voice support)',
             type: 'info'
+        });
+        // Use VS Code input box - with VS Code Speech installed, it has a mic button
+        const question = await vscode.window.showInputBox({
+            prompt: '🎤 Ask a question (click mic icon or type)',
+            placeHolder: 'Click the 🎤 icon to speak, or type your question...',
+            ignoreFocusOut: true
+        });
+        if (question && question.trim()) {
+            sidebarProvider.postMessage({
+                command: 'status',
+                text: 'Processing your question...',
+                type: 'info'
+            });
+            await handleUserQuestion(question.trim());
+        }
+        else {
+            sidebarProvider.postMessage({
+                command: 'status',
+                text: 'Cancelled. Use text input in sidebar or try again.',
+                type: 'info'
+            });
+        }
+    }
+    else {
+        // VS Code Speech not installed - offer to install
+        const choice = await vscode.window.showInformationMessage('🎤 For voice input, install the "VS Code Speech" extension (free, works offline)', 'Install Now', 'Type Instead');
+        if (choice === 'Install Now') {
+            await vscode.commands.executeCommand('workbench.extensions.installExtension', 'ms-vscode.vscode-speech');
+            vscode.window.showInformationMessage('Installing VS Code Speech... Reload VS Code after installation to use voice input.');
+        }
+        else if (choice === 'Type Instead') {
+            const question = await vscode.window.showInputBox({
+                prompt: 'Type your question about the code',
+                placeHolder: 'What does this function do?',
+                ignoreFocusOut: true
+            });
+            if (question && question.trim()) {
+                await handleUserQuestion(question.trim());
+            }
+        }
+        sidebarProvider.postMessage({
+            command: 'micNotAvailable',
+            text: 'Install VS Code Speech extension for voice input.'
         });
     }
 }
 /**
- * Transcribe audio using Groq/OpenAI Whisper API
+ * Start audio recording by opening a browser window with mic access
+ * This bypasses VS Code webview sandbox restrictions
+ */
+async function startAudioRecording() {
+    sidebarProvider.postMessage({
+        command: 'status',
+        text: 'Opening voice recorder...',
+        type: 'info'
+    });
+    try {
+        await audioRecorderService.startRecording(async (audioData, mimeType) => {
+            console.log('[AudioRecorder] Received audio, transcribing...');
+            // Transcribe the recorded audio
+            await transcribeAudio(audioData, mimeType);
+        });
+    }
+    catch (error) {
+        console.error('[AudioRecorder] Error:', error);
+        sidebarProvider.postMessage({
+            command: 'status',
+            text: `Recording error: ${error.message}`,
+            type: 'error'
+        });
+    }
+}
+/**
+ * Transcribe audio using Whisper API (Groq or OpenAI)
  */
 async function transcribeAudio(audioData, mimeType) {
-    const apiKey = vscode.workspace.getConfiguration('codenarrator').get('apiKey');
-    const provider = vscode.workspace.getConfiguration('codenarrator').get('aiProvider') || 'groq';
-    if (!apiKey) {
+    if (!whisperService.isConfigured()) {
         sidebarProvider.postMessage({
             command: 'transcriptionResult',
-            error: 'API key not configured'
+            error: 'API key not configured. Please set your API key in settings.'
         });
         return;
     }
-    try {
-        // Convert base64 to buffer
-        const audioBuffer = Buffer.from(audioData, 'base64');
-        // Create form data for the API
-        const FormData = require('form-data');
-        const form = new FormData();
-        // Append audio file
-        form.append('file', audioBuffer, {
-            filename: 'audio.webm',
-            contentType: mimeType || 'audio/webm'
-        });
-        form.append('model', 'whisper-large-v3');
-        form.append('response_format', 'json');
-        form.append('language', 'en');
-        // Determine API endpoint
-        const baseUrl = provider === 'groq'
-            ? 'https://api.groq.com/openai/v1'
-            : 'https://api.openai.com/v1';
-        // Make API request
-        const response = await fetch(`${baseUrl}/audio/transcriptions`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${apiKey}`,
-                ...form.getHeaders()
-            },
-            body: form
-        });
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error('Whisper API error:', errorText);
-            sidebarProvider.postMessage({
-                command: 'transcriptionResult',
-                error: `API error: ${response.status}`
-            });
-            return;
-        }
-        const result = await response.json();
-        const transcription = result.text?.trim();
-        if (transcription) {
-            console.log('Transcription:', transcription);
-            sidebarProvider.postMessage({
-                command: 'transcriptionResult',
-                text: transcription
-            });
-        }
-        else {
-            sidebarProvider.postMessage({
-                command: 'transcriptionResult',
-                error: 'No speech detected'
-            });
-        }
-    }
-    catch (error) {
-        console.error('Transcription error:', error);
+    sidebarProvider.postMessage({
+        command: 'status',
+        text: 'Transcribing speech...',
+        type: 'info'
+    });
+    const config = vscode.workspace.getConfiguration('codenarrator');
+    const language = config.get('whisperLanguage') || 'en';
+    const result = await whisperService.transcribe({
+        audioData,
+        mimeType,
+        language
+    });
+    if (result.success && result.text) {
+        console.log('[Whisper] Transcription:', result.text);
         sidebarProvider.postMessage({
             command: 'transcriptionResult',
-            error: error.message || 'Transcription failed'
+            text: result.text,
+            language: result.language,
+            duration: result.duration
+        });
+        sidebarProvider.postMessage({
+            command: 'status',
+            text: 'Speech transcribed successfully',
+            type: 'info'
+        });
+    }
+    else {
+        console.error('[Whisper] Error:', result.error);
+        sidebarProvider.postMessage({
+            command: 'transcriptionResult',
+            error: result.error || 'Transcription failed'
+        });
+        sidebarProvider.postMessage({
+            command: 'status',
+            text: result.error || 'Transcription failed',
+            type: 'error'
         });
     }
 }
@@ -379,6 +457,62 @@ async function setApiKey() {
     if (apiKey) {
         await vscode.workspace.getConfiguration('codenarrator').update('apiKey', apiKey, vscode.ConfigurationTarget.Global);
         vscode.window.showInformationMessage(`${providerName} API Key saved successfully!`);
+    }
+}
+/**
+ * Setup voice input - show options and install recommended extensions
+ */
+async function setupVoiceInput() {
+    const voiceStatus = await voiceInputService.getVoiceStatus();
+    // Build status message
+    let statusMessage = '## Voice Input Status\n\n';
+    if (voiceStatus.speechExtensionInstalled) {
+        statusMessage += '✅ **VS Code Speech** - Installed and ready!\n';
+        statusMessage += `   Language: ${voiceStatus.speechLanguage}\n\n`;
+    }
+    else {
+        statusMessage += '❌ **VS Code Speech** - Not installed\n';
+        statusMessage += '   Recommended for best voice experience\n\n';
+    }
+    if (voiceStatus.whisperApiConfigured) {
+        statusMessage += '✅ **Whisper API** - Configured and ready!\n\n';
+    }
+    else {
+        statusMessage += '⚠️ **Whisper API** - API key not set\n';
+        statusMessage += '   Set your API key to enable cloud transcription\n\n';
+    }
+    statusMessage += `**Preferred method:** ${voiceStatus.preferredMethod}`;
+    // Show options
+    const options = [];
+    if (!voiceStatus.speechExtensionInstalled) {
+        options.push('Install VS Code Speech (Recommended)');
+    }
+    if (!voiceStatus.whisperApiConfigured) {
+        options.push('Configure Whisper API Key');
+    }
+    options.push('Show Setup Guide');
+    options.push('Cancel');
+    const selection = await vscode.window.showQuickPick(options, {
+        title: 'Voice Input Setup',
+        placeHolder: voiceStatus.preferredMethod === 'text-only'
+            ? 'No voice input configured. Choose an option:'
+            : `Current method: ${voiceStatus.preferredMethod}`
+    });
+    switch (selection) {
+        case 'Install VS Code Speech (Recommended)':
+            await voiceInputService.promptInstallSpeechExtension();
+            break;
+        case 'Configure Whisper API Key':
+            await setApiKey();
+            break;
+        case 'Show Setup Guide':
+            // Show the setup instructions in a new document
+            const doc = await vscode.workspace.openTextDocument({
+                content: voiceInputService.getSetupInstructions(),
+                language: 'markdown'
+            });
+            await vscode.window.showTextDocument(doc, { preview: true });
+            break;
     }
 }
 function deactivate() {

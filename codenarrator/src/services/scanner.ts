@@ -5,6 +5,7 @@ import OpenAI from 'openai';
 import { DemoScript, DemoStep, ProjectAnalysis, FileInfo, UserDemoStep } from '../types';
 
 // Provider configurations
+// Note: llama-3.3-70b-versatile has highest TPM (12K) on Groq free tier
 const PROVIDERS = {
     openai: {
         baseURL: 'https://api.openai.com/v1',
@@ -15,6 +16,11 @@ const PROVIDERS = {
         model: 'llama-3.3-70b-versatile'
     }
 };
+
+// Token limits for Groq free tier - reduce content to stay under 12K TPM
+const MAX_FILE_CONTENT_LENGTH = 2500;  // Reduced from 8000
+const MAX_KEY_FILES = 4;                // Reduced from 5-7
+const MAX_FILE_TREE_LENGTH = 1500;      // Limit file tree size
 
 export class Scanner {
     private openai: OpenAI | null = null;
@@ -56,12 +62,15 @@ export class Scanner {
         console.log('Generating demo script...');
         const demoSteps = await this.generateSteps(fileContents, projectAnalysis);
 
-        // Step 6: Generate end-user steps if applicable
+        // Step 6: Generate end-user steps for all projects (for testing/demo purposes)
         let userSteps: UserDemoStep[] = [];
-        if (this.isWebProject(projectAnalysis)) {
-            console.log('Generating end-user demo steps...');
-            userSteps = await this.generateUserSteps(projectAnalysis, fileContents);
-        }
+        const isWeb = this.isWebProject(projectAnalysis);
+        console.log(`Project type: ${projectAnalysis.type}, Frameworks: ${projectAnalysis.frameworks.join(', ')}, Is Web: ${isWeb}`);
+        
+        // Always generate userSteps - user can configure appUrl for any running web app
+        console.log('Generating end-user demo steps...');
+        userSteps = await this.generateUserSteps(projectAnalysis, fileContents);
+        console.log(`Generated ${userSteps.length} end-user steps`);
 
         return {
             projectName: projectAnalysis.name,
@@ -69,7 +78,8 @@ export class Scanner {
             generatedAt: new Date().toISOString(),
             summary: `A walkthrough of the ${projectAnalysis.name} ${projectAnalysis.type} project.`,
             steps: demoSteps,
-            userSteps: userSteps
+            userSteps: userSteps,
+            detectedPort: projectAnalysis.detectedPort
         };
     }
 
@@ -121,6 +131,12 @@ export class Scanner {
             if (requirements.includes('fastapi')) { analysis.frameworks.push('FastAPI'); analysis.type = 'FastAPI Application'; }
         }
 
+        // Detect port from various sources
+        analysis.detectedPort = this.detectPort(rootPath);
+        if (analysis.detectedPort) {
+            console.log(`Detected application port: ${analysis.detectedPort}`);
+        }
+
         // Check for common entry points
         const commonEntries = ['src/index.ts', 'src/index.js', 'src/main.ts', 'src/main.js', 'src/App.tsx', 'src/App.jsx', 'app.py', 'main.py'];
         for (const entry of commonEntries) {
@@ -134,6 +150,71 @@ export class Scanner {
         }
 
         return analysis;
+    }
+
+    /**
+     * Detect the port the application runs on
+     */
+    private detectPort(rootPath: string): number | undefined {
+        // 1. Check .env file
+        const envPath = path.join(rootPath, '.env');
+        if (fs.existsSync(envPath)) {
+            const envContent = fs.readFileSync(envPath, 'utf-8');
+            const portMatch = envContent.match(/^PORT\s*=\s*(\d+)/m);
+            if (portMatch) return parseInt(portMatch[1]);
+        }
+
+        // 2. Check .env.local
+        const envLocalPath = path.join(rootPath, '.env.local');
+        if (fs.existsSync(envLocalPath)) {
+            const envContent = fs.readFileSync(envLocalPath, 'utf-8');
+            const portMatch = envContent.match(/^PORT\s*=\s*(\d+)/m);
+            if (portMatch) return parseInt(portMatch[1]);
+        }
+
+        // 3. Check package.json scripts for port
+        const packageJsonPath = path.join(rootPath, 'package.json');
+        if (fs.existsSync(packageJsonPath)) {
+            try {
+                const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
+                const scripts = packageJson.scripts || {};
+                
+                // Check dev, start, serve scripts for port flags
+                for (const scriptName of ['dev', 'start', 'serve']) {
+                    const script = scripts[scriptName] || '';
+                    // Match patterns like: -p 3001, --port 3001, -port=3001, PORT=3001
+                    const portMatch = script.match(/(?:-p\s+|--port[=\s]+|PORT=)(\d+)/);
+                    if (portMatch) return parseInt(portMatch[1]);
+                }
+            } catch (e) {
+                // Ignore parse errors
+            }
+        }
+
+        // 4. Check vite.config.js/ts
+        for (const configFile of ['vite.config.js', 'vite.config.ts']) {
+            const configPath = path.join(rootPath, configFile);
+            if (fs.existsSync(configPath)) {
+                const content = fs.readFileSync(configPath, 'utf-8');
+                const portMatch = content.match(/port\s*:\s*(\d+)/);
+                if (portMatch) return parseInt(portMatch[1]);
+            }
+        }
+
+        // 5. Check next.config.js for custom port (rare, usually in scripts)
+        // 6. Check for common server files
+        for (const serverFile of ['server.js', 'server.ts', 'app.js', 'app.ts', 'index.js', 'src/index.js', 'src/server.js']) {
+            const serverPath = path.join(rootPath, serverFile);
+            if (fs.existsSync(serverPath)) {
+                const content = fs.readFileSync(serverPath, 'utf-8');
+                // Match: listen(3000), listen(PORT || 3000), .listen(3001)
+                const portMatch = content.match(/\.listen\s*\(\s*(?:PORT\s*\|\|\s*)?(\d+)/);
+                if (portMatch) return parseInt(portMatch[1]);
+            }
+        }
+
+        // Default: return undefined (will use config setting or 3000)
+        return undefined;
     }
 
     /**
@@ -201,25 +282,19 @@ export class Scanner {
             messages: [
                 {
                     role: 'system',
-                    content: `You are a code analysis expert. Analyze the file structure and identify the 5-7 most important files that would help someone understand this ${analysis.type} project.
+                    content: `You are a code analysis expert. Identify the 3-4 MOST important files for understanding this ${analysis.type} project.
 
-Focus on:
-- Main entry points
-- Core business logic
-- API routes or controllers
-- Key components or modules
-- Configuration files that explain the architecture
+Prioritize: entry points, main logic, key components.
 
-Return ONLY a JSON array of file paths, nothing else. Example: ["src/index.ts", "src/App.tsx"]`
+Return ONLY a JSON array of file paths. Example: ["src/index.ts", "src/App.tsx"]`
                 },
                 {
                     role: 'user',
-                    content: `Project: ${analysis.name}
-Type: ${analysis.type}
+                    content: `Project: ${analysis.name} (${analysis.type})
 Frameworks: ${analysis.frameworks.join(', ')}
 
-File Structure:
-${fileTree}`
+Files:
+${fileTree.substring(0, MAX_FILE_TREE_LENGTH)}`
                 }
             ],
             temperature: 0.3,
@@ -247,13 +322,16 @@ ${fileTree}`
     private async readKeyFiles(rootPath: string, keyFiles: string[]): Promise<Map<string, string>> {
         const contents = new Map<string, string>();
 
-        for (const file of keyFiles) {
+        // Limit to MAX_KEY_FILES to reduce tokens
+        const limitedFiles = keyFiles.slice(0, MAX_KEY_FILES);
+
+        for (const file of limitedFiles) {
             const fullPath = path.join(rootPath, file);
             try {
                 if (fs.existsSync(fullPath)) {
                     const content = fs.readFileSync(fullPath, 'utf-8');
-                    // Limit content size to avoid token limits
-                    contents.set(file, content.substring(0, 8000));
+                    // Limit content size to stay under Groq free tier TPM limits
+                    contents.set(file, content.substring(0, MAX_FILE_CONTENT_LENGTH));
                 }
             } catch (e) {
                 console.error(`Error reading file ${file}:`, e);
@@ -269,10 +347,10 @@ ${fileTree}`
     private async generateSteps(fileContents: Map<string, string>, analysis: ProjectAnalysis): Promise<DemoStep[]> {
         if (!this.openai) throw new Error('OpenAI not initialized');
 
-        // Prepare file contents for prompt
+        // Prepare file contents for prompt (already limited by readKeyFiles)
         let filesPrompt = '';
         fileContents.forEach((content, filePath) => {
-            filesPrompt += `\n\n=== FILE: ${filePath} ===\n${content}`;
+            filesPrompt += `\n=== ${filePath} ===\n${content}`;
         });
 
         const response = await this.openai.chat.completions.create({
@@ -280,41 +358,11 @@ ${fileTree}`
             messages: [
                 {
                     role: 'system',
-                    content: `You are creating a voice-guided code walkthrough for developers. Generate a JSON array of demo steps.
-
-Each step should:
-1. Focus on ONE concept or code section
-2. Have clear, conversational speech text (2-3 sentences max)
-3. Highlight specific, meaningful line ranges
-4. Build understanding progressively
-
-Return a JSON array with this structure:
-[
-  {
-    "id": "step-1",
-    "filePath": "src/index.ts",
-    "startLine": 1,
-    "endLine": 10,
-    "title": "Application Entry Point",
-    "speechText": "Let's start with the main entry point. This file initializes our application and sets up the core configuration."
-  }
-]
-
-IMPORTANT: 
-- Line numbers are 1-based
-- Keep speechText natural and conversational
-- Generate 5-10 steps covering the most important parts
-- Return ONLY valid JSON, no markdown`
+                    content: `Generate a JSON array of 4-6 demo steps for a code walkthrough. Each step: {"id":"step-1","filePath":"path","startLine":1,"endLine":10,"title":"Title","speechText":"Brief explanation"}. Return ONLY valid JSON array.`
                 },
                 {
                     role: 'user',
-                    content: `Create a developer walkthrough for this ${analysis.type} project.
-
-Project: ${analysis.name}
-Frameworks: ${analysis.frameworks.join(', ')}
-
-Files to cover:
-${filesPrompt}`
+                    content: `${analysis.name} (${analysis.type})\n${filesPrompt}`
                 }
             ],
             temperature: 0.5,
@@ -347,55 +395,61 @@ ${filesPrompt}`
             messages: [
                 {
                     role: 'system',
-                    content: `You are creating an end-user demo script for a web application. Generate browser automation steps.
+                    content: `Generate 3-5 browser demo steps as JSON array for a web app walkthrough.
 
-Each step should have:
-- action: 'navigate' | 'click' | 'type' | 'scroll' | 'wait' | 'hover'
-- selector: CSS selector for the element (if applicable)
-- url: URL to navigate to (for navigate action)
-- value: text to type (for type action)
-- speechText: What to say while performing this action
-- waitTime: milliseconds to wait (optional)
+RULES:
+- First step MUST be: {"id":"user-1","action":"navigate","url":"/","speechText":"Let's start at the home page..."}
+- Use ONLY relative URLs starting with "/" (e.g., "/", "/login", "/dashboard")
+- For click/type actions, use common CSS selectors like "button", "input[type=email]", ".btn-primary", "#submit"
+- Keep speechText conversational (1-2 sentences)
 
-Return a JSON array. Example:
-[
-  {
-    "id": "user-1",
-    "action": "navigate",
-    "url": "/",
-    "speechText": "Let's start at the home page. Here you can see the main dashboard."
-  },
-  {
-    "id": "user-2", 
-    "action": "click",
-    "selector": "#login-button",
-    "speechText": "Click the login button to access your account."
-  }
-]
-
-Generate 5-8 steps showing common user flows. Return ONLY valid JSON.`
+Format: [{"id":"user-1","action":"navigate|click|type|scroll","url":"/path","selector":"CSS","value":"text","speechText":"explanation"}]
+Return ONLY valid JSON array.`
                 },
                 {
                     role: 'user',
-                    content: `Create an end-user demo for: ${analysis.name} (${analysis.type})
-Frameworks: ${analysis.frameworks.join(', ')}`
+                    content: `Demo for: ${analysis.name} (${analysis.type})`
                 }
             ],
             temperature: 0.5,
-            max_tokens: 2000
+            max_tokens: 1000
         });
 
         const content = response.choices[0].message.content || '[]';
+        console.log('AI response for userSteps:', content);
+        
         try {
             const match = content.match(/\[[\s\S]*\]/);
             if (match) {
-                return JSON.parse(match[0]);
+                const parsed = JSON.parse(match[0]);
+                if (parsed.length > 0) {
+                    return parsed;
+                }
             }
         } catch (e) {
             console.error('Error parsing user steps:', e);
         }
 
-        return [];
+        // Fallback: return default demo steps so End-User Demo always works
+        console.log('Using fallback default user steps');
+        return [
+            {
+                id: 'user-1',
+                action: 'navigate' as const,
+                url: '/',
+                speechText: `Welcome! Let's explore the ${analysis.name} application. This is the main page where you can see all the key features.`
+            },
+            {
+                id: 'user-2',
+                action: 'scroll' as const,
+                speechText: 'Let me scroll down to show you more content on this page.'
+            },
+            {
+                id: 'user-3',
+                action: 'scroll' as const,
+                speechText: 'As you can see, the application provides a clean and intuitive interface for users.'
+            }
+        ];
     }
 
     /**
@@ -441,7 +495,10 @@ Current context:
      * Check if project is a web application
      */
     private isWebProject(analysis: ProjectAnalysis): boolean {
-        const webFrameworks = ['React', 'Vue', 'Angular', 'Next.js', 'Express', 'Django', 'Flask', 'FastAPI'];
-        return analysis.frameworks.some(f => webFrameworks.includes(f));
+        const webFrameworks = ['React', 'Vue', 'Angular', 'Next.js', 'Express', 'Django', 'Flask', 'FastAPI', 'NestJS', 'Svelte', 'Nuxt', 'Gatsby', 'Remix'];
+        const webProjectTypes = ['React Application', 'Vue Application', 'Angular Application', 'Next.js Application', 'Node.js Server', 'NestJS Application', 'Django Application', 'Flask Application', 'FastAPI Application'];
+        
+        return analysis.frameworks.some(f => webFrameworks.includes(f)) ||
+               webProjectTypes.includes(analysis.type);
     }
 }

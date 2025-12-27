@@ -30,13 +30,13 @@ export class BrowserDemo {
             // Launch browser
             sidebar.postMessage({
                 command: 'status',
-                text: 'Launching browser...',
+                text: `Launching browser for ${baseUrl}...`,
                 type: 'info'
             });
 
             this.browser = await chromium.launch({
                 headless: false,
-                slowMo: 100, // Slow down for visibility
+                slowMo: 100,
                 args: ['--start-maximized']
             });
 
@@ -46,10 +46,34 @@ export class BrowserDemo {
 
             this.page = await context.newPage();
 
+            // First, verify the app is reachable
+            sidebar.postMessage({
+                command: 'speak',
+                text: `Connecting to the application at ${baseUrl}. Please make sure your app is running.`
+            });
+            await this.waitForSpeech();
+
+            try {
+                await this.page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+            } catch (navError: any) {
+                console.error('Failed to connect:', navError.message);
+                sidebar.postMessage({
+                    command: 'speak',
+                    text: `I couldn't connect to ${baseUrl}. Please make sure your application is running on that URL, then try again. You can change the URL in CodeNarrator settings under App URL.`
+                });
+                await this.waitForSpeech();
+                sidebar.postMessage({ command: 'demoStopped' });
+                await this.browser.close();
+                this.browser = null;
+                this.page = null;
+                this.isPlaying = false;
+                return;
+            }
+
             // Introduction
             sidebar.postMessage({
                 command: 'speak',
-                text: `Let me show you how to use ${script.projectName} from an end-user perspective.`
+                text: `Connected! Let me show you how to use ${script.projectName} from an end-user perspective.`
             });
 
             await this.waitForSpeech();
@@ -108,15 +132,33 @@ export class BrowserDemo {
         try {
             switch (step.action) {
                 case 'navigate':
-                    const url = step.url?.startsWith('http') ? step.url : `${baseUrl}${step.url}`;
-                    await this.page.goto(url, { waitUntil: 'networkidle' });
+                    // Build the URL
+                    let url = baseUrl;
+                    if (step.url && step.url !== '/') {
+                        const cleanPath = step.url.replace(/^https?:\/\/[^/]+/, '').replace(/^\/*/, '/');
+                        url = `${baseUrl}${cleanPath}`;
+                    }
+                    
+                    // Skip if we're already on this URL (first navigate is done in play())
+                    const currentUrl = this.page.url();
+                    if (currentUrl === url || (step.url === '/' && currentUrl.startsWith(baseUrl))) {
+                        console.log(`Already on ${url}, skipping navigation`);
+                    } else {
+                        console.log(`Navigating to: ${url}`);
+                        try {
+                            await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 10000 });
+                        } catch (navErr) {
+                            console.error(`Navigation failed: ${url}`);
+                            // Don't throw - we'll still speak the step
+                        }
+                    }
                     break;
 
                 case 'click':
                     if (step.selector) {
                         // Highlight element before clicking
                         await this.highlightElement(step.selector);
-                        await this.page.click(step.selector);
+                        await this.page.click(step.selector, { timeout: 5000 });
                     }
                     break;
 
@@ -146,26 +188,21 @@ export class BrowserDemo {
                     break;
             }
 
-            // Speak the explanation
-            this.sidebarProvider.postMessage({
-                command: 'speak',
-                text: step.speechText
-            });
-
-            await this.waitForSpeech();
-
-            // Wait a bit between steps
-            await this.sleep(step.waitTime || 500);
-
         } catch (error: any) {
-            console.error(`Error in step ${step.id}:`, error);
-            // Try to continue with next step
-            this.sidebarProvider.postMessage({
-                command: 'speak',
-                text: "Let me skip this step and continue."
-            });
-            await this.waitForSpeech();
+            console.error(`Error in step ${step.id}:`, error.message);
+            // Continue to speak the explanation even if the action failed
         }
+
+        // Always speak the explanation (outside try-catch so it always runs)
+        this.sidebarProvider.postMessage({
+            command: 'speak',
+            text: step.speechText
+        });
+
+        await this.waitForSpeech();
+
+        // Wait a bit between steps
+        await this.sleep(step.waitTime || 1000);
     }
 
     /**

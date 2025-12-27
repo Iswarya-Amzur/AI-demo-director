@@ -20,7 +20,14 @@
     "AI",
     "narrator",
     "code explanation",
-    "onboarding"
+    "onboarding",
+    "speech-to-text",
+    "whisper"
+  ],
+  "extensionPack": [],
+  "extensionDependencies": [],
+  "extensionRecommendations": [
+    "ms-vscode.vscode-speech"
   ],
   "activationEvents": [
     "onView:codeNarratorSidebar"
@@ -66,6 +73,10 @@
       {
         "command": "codenarrator.setApiKey",
         "title": "CodeNarrator: Set API Key"
+      },
+      {
+        "command": "codenarrator.setupVoice",
+        "title": "CodeNarrator: Setup Voice Input"
       }
     ],
     "configuration": {
@@ -80,7 +91,7 @@
           ],
           "enumDescriptions": [
             "Use OpenAI API (gpt-4o model)",
-            "Use Groq API (llama-3.3-70b-versatile model) - Fast & Free tier available"
+            "Use Groq API (llama-3.3-70b-versatile) - Free tier optimized"
           ],
           "description": "Choose your AI provider"
         },
@@ -110,6 +121,60 @@
           "type": "string",
           "default": "http://localhost:3000",
           "description": "URL for End-User demo mode"
+        },
+        "codenarrator.whisperModel": {
+          "type": "string",
+          "default": "whisper-large-v3",
+          "enum": [
+            "whisper-1",
+            "whisper-large-v3",
+            "whisper-large-v3-turbo",
+            "distil-whisper-large-v3-en"
+          ],
+          "enumDescriptions": [
+            "OpenAI Whisper v2 - Standard accuracy",
+            "Groq Whisper Large v3 - Best accuracy",
+            "Groq Whisper Large v3 Turbo - Faster with similar accuracy",
+            "Groq Distil Whisper - Fastest, English-only"
+          ],
+          "description": "Whisper model for speech-to-text transcription"
+        },
+        "codenarrator.whisperLanguage": {
+          "type": "string",
+          "default": "en",
+          "enum": [
+            "auto",
+            "en",
+            "es",
+            "fr",
+            "de",
+            "it",
+            "pt",
+            "nl",
+            "ja",
+            "zh",
+            "ko",
+            "ru",
+            "ar",
+            "hi"
+          ],
+          "enumDescriptions": [
+            "Auto-detect language",
+            "English",
+            "Spanish",
+            "French",
+            "German",
+            "Italian",
+            "Portuguese",
+            "Dutch",
+            "Japanese",
+            "Chinese",
+            "Korean",
+            "Russian",
+            "Arabic",
+            "Hindi"
+          ],
+          "description": "Language for speech recognition (use 'auto' for auto-detection)"
         }
       }
     }
