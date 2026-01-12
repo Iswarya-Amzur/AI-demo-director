@@ -360,6 +360,17 @@ class SidebarProvider {
         </button>
     </div>
 
+    <!-- Documentation Section -->
+    <div id="docSection" class="section hidden">
+        <div class="section-title">Generate Documentation</div>
+        <button class="btn-primary" onclick="generateDocumentation()" style="background-color: #9C27B0;">
+            📄 Generate Application Documentation
+        </button>
+        <p style="font-size: 0.8em; opacity: 0.7; margin-top: 8px; text-align: center;">
+            Creates a comprehensive Markdown document with architecture diagrams, feature docs, and flowcharts
+        </p>
+    </div>
+
     <!-- Demo Progress -->
     <div id="progressSection" class="section hidden">
         <div class="progress-container">
@@ -485,6 +496,10 @@ class SidebarProvider {
                     document.getElementById('micStatus').textContent = 'Use text input below';
                     stopRecordingUI();
                     document.getElementById('questionInput').focus();
+                    break;
+
+                case 'documentationGenerated':
+                    onDocumentationGenerated();
                     break;
             }
         });
@@ -695,6 +710,7 @@ class SidebarProvider {
         function onDemoGenerated(message) {
             updateStatus(message.message, 'success');
             document.getElementById('modeSection').classList.remove('hidden');
+            document.getElementById('docSection').classList.remove('hidden');
         }
 
         function onDemoStarted(mode) {
@@ -720,8 +736,15 @@ class SidebarProvider {
 
         function onDemoCompleted() {
             isPlaying = false;
-            updateStatus('Demo completed! 🎉', 'success');
+            updateStatus('Demo completed! 🎉 Would you like to generate documentation?', 'success');
             resetUI();
+            // Highlight the documentation section
+            document.getElementById('docSection').classList.remove('hidden');
+            document.getElementById('docSection').style.animation = 'pulse 1s 2';
+        }
+
+        function onDocumentationGenerated() {
+            updateStatus('Documentation generated successfully! 📄', 'success');
         }
 
         function onDemoStopped() {
@@ -733,6 +756,7 @@ class SidebarProvider {
         function resetUI() {
             document.getElementById('generateSection').classList.remove('hidden');
             document.getElementById('modeSection').classList.remove('hidden');
+            document.getElementById('docSection').classList.remove('hidden');
             document.getElementById('progressSection').classList.add('hidden');
             document.getElementById('currentStep').classList.add('hidden');
             document.getElementById('progressFill').style.width = '0%';
@@ -750,6 +774,11 @@ class SidebarProvider {
 
         function startUserDemo() {
             vscode.postMessage({ command: 'startUserDemo' });
+        }
+
+        function generateDocumentation() {
+            updateStatus('Generating comprehensive documentation...', 'info');
+            vscode.postMessage({ command: 'generateDocumentation' });
         }
 
         function stopDemo() {

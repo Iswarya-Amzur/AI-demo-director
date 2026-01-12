@@ -74,6 +74,10 @@ export function activate(context: vscode.ExtensionContext) {
 
         vscode.commands.registerCommand('codenarrator.setupVoice', async () => {
             await setupVoiceInput();
+        }),
+
+        vscode.commands.registerCommand('codenarrator.generateDocumentation', async () => {
+            await generateDocumentation(context);
         })
     );
 
@@ -145,6 +149,10 @@ async function handleWebviewMessage(message: any, context: vscode.ExtensionConte
 
         case 'transcribeAudio':
             await transcribeAudio(message.audioData, message.mimeType);
+            break;
+
+        case 'generateDocumentation':
+            await generateDocumentation(context);
             break;
 
         case 'startRecording':
@@ -295,6 +303,79 @@ function stopDemo(): void {
     browserDemo.stop();
     sidebarProvider.postMessage({ command: 'demoStopped' });
     vscode.window.showInformationMessage('Demo stopped.');
+}
+
+/**
+ * Generate comprehensive application documentation
+ */
+async function generateDocumentation(context: vscode.ExtensionContext): Promise<void> {
+    const workspaceFolders = vscode.workspace.workspaceFolders;
+    if (!workspaceFolders) {
+        vscode.window.showErrorMessage('Please open a folder first.');
+        return;
+    }
+
+    const rootPath = workspaceFolders[0].uri.fsPath;
+    const apiKey = vscode.workspace.getConfiguration('codenarrator').get<string>('apiKey');
+    const provider = vscode.workspace.getConfiguration('codenarrator').get<string>('aiProvider') || 'groq';
+
+    if (!apiKey) {
+        const setKey = await vscode.window.showErrorMessage(
+            `API key not configured. Please set your ${provider === 'groq' ? 'Groq' : 'OpenAI'} API key.`,
+            'Set API Key'
+        );
+        if (setKey) {
+            await setApiKey();
+        }
+        return;
+    }
+
+    // Get the demo script for context (if available)
+    const demoScript = context.workspaceState.get<DemoScript>('demoScript');
+
+    await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification,
+        title: 'CodeNarrator AI - Generating Documentation',
+        cancellable: false
+    }, async (progress) => {
+        try {
+            progress.report({ message: 'Analyzing codebase structure...' });
+            sidebarProvider.postMessage({ command: 'status', text: 'Generating documentation...', type: 'info' });
+
+            progress.report({ message: 'Reading key files...' });
+            
+            progress.report({ message: 'Generating Part 1: Architecture Overview...' });
+            
+            progress.report({ message: 'Generating Part 2: Feature Documentation...' });
+            
+            const documentation = await scanner.generateDocumentation(rootPath, apiKey, demoScript);
+
+            // Save the documentation
+            const docPath = vscode.Uri.joinPath(workspaceFolders[0].uri, '.codenarrator', 'APPLICATION_DOCUMENTATION.md');
+            await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(workspaceFolders[0].uri, '.codenarrator'));
+            await vscode.workspace.fs.writeFile(docPath, Buffer.from(documentation));
+
+            // Open the generated documentation
+            const doc = await vscode.workspace.openTextDocument(docPath);
+            await vscode.window.showTextDocument(doc, { preview: false });
+
+            sidebarProvider.postMessage({ 
+                command: 'status', 
+                text: 'Documentation generated successfully!', 
+                type: 'info' 
+            });
+            sidebarProvider.postMessage({ command: 'documentationGenerated' });
+
+            vscode.window.showInformationMessage(
+                'Documentation generated! Saved to .codenarrator/APPLICATION_DOCUMENTATION.md'
+            );
+
+        } catch (error: any) {
+            console.error('Error generating documentation:', error);
+            sidebarProvider.postMessage({ command: 'status', text: `Error: ${error.message}`, type: 'error' });
+            vscode.window.showErrorMessage(`Failed to generate documentation: ${error.message}`);
+        }
+    });
 }
 
 async function handleUserQuestion(question: string): Promise<void> {

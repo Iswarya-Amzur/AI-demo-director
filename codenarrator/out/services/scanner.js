@@ -55,7 +55,7 @@ const PROVIDERS = {
 };
 // Token limits for Groq free tier - reduce content to stay under 12K TPM
 const MAX_FILE_CONTENT_LENGTH = 2500; // Reduced from 8000
-const MAX_KEY_FILES = 4; // Reduced from 5-7
+const MAX_KEY_FILES = 5; // Increased from 4 to capture more UI files
 const MAX_FILE_TREE_LENGTH = 1500; // Limit file tree size
 class Scanner {
     constructor() {
@@ -325,11 +325,16 @@ class Scanner {
             messages: [
                 {
                     role: 'system',
-                    content: `You are a code analysis expert. Identify the 3-4 MOST important files for understanding this ${analysis.type} project.
+                    content: `You are a code analysis expert. Identify the 4-5 MOST important files for understanding this ${analysis.type} project.
 
-Prioritize: entry points, main logic, key components.
+Prioritize in this order:
+1. Main entry points (index.ts, App.tsx, main.ts)
+2. Page/Route components (pages/, routes/, views/)
+3. Key UI components (components with forms, buttons, navigation)
+4. API routes or services
+5. Configuration files
 
-Return ONLY a JSON array of file paths. Example: ["src/index.ts", "src/App.tsx"]`
+Return ONLY a JSON array of file paths. Example: ["src/App.tsx", "src/pages/Home.tsx", "src/components/Header.tsx"]`
                 },
                 {
                     role: 'user',
@@ -421,33 +426,79 @@ ${fileTree.substring(0, MAX_FILE_TREE_LENGTH)}`
     }
     /**
      * Generate end-user demo steps for web applications
+     * Analyzes actual codebase to create accurate browser automation steps
      */
     async generateUserSteps(analysis, fileContents) {
         if (!this.openai)
             throw new Error('OpenAI not initialized');
+        // Build context from actual file contents
+        let codeContext = '';
+        fileContents.forEach((content, filePath) => {
+            // Focus on files that define UI/routes
+            const isRelevant = filePath.includes('page') ||
+                filePath.includes('route') ||
+                filePath.includes('App') ||
+                filePath.includes('component') ||
+                filePath.includes('view') ||
+                filePath.includes('screen') ||
+                filePath.includes('index');
+            if (isRelevant || codeContext.length < 3000) {
+                codeContext += `\n=== ${filePath} ===\n${content.substring(0, 1500)}\n`;
+            }
+        });
         const response = await this.openai.chat.completions.create({
             model: this.model,
             messages: [
                 {
                     role: 'system',
-                    content: `Generate 3-5 browser demo steps as JSON array for a web app walkthrough.
+                    content: `You are analyzing a web application's source code to generate Playwright browser automation steps.
 
-RULES:
-- First step MUST be: {"id":"user-1","action":"navigate","url":"/","speechText":"Let's start at the home page..."}
-- Use ONLY relative URLs starting with "/" (e.g., "/", "/login", "/dashboard")
-- For click/type actions, use common CSS selectors like "button", "input[type=email]", ".btn-primary", "#submit"
-- Keep speechText conversational (1-2 sentences)
+CRITICAL: Generate steps based ONLY on features visible in the provided code.
+- Do NOT invent features like login, authentication, user management unless the code shows them
+- Look for: forms, inputs, buttons, links, navigation elements in the actual JSX/HTML
 
-Format: [{"id":"user-1","action":"navigate|click|type|scroll","url":"/path","selector":"CSS","value":"text","speechText":"explanation"}]
-Return ONLY valid JSON array.`
+Generate 3-5 browser demo steps as a JSON array.
+
+SELECTOR RULES (VERY IMPORTANT):
+- For inputs: Use "input[placeholder*='task']" or "input[type='text']" or "#taskInput" or ".task-input"
+- For textareas: Use "textarea" or "textarea[placeholder*='description']"
+- For buttons: Use "button" or "button[type='submit']" or ".add-button" or "#addBtn"
+- PREFER simple tag selectors like "input", "button", "textarea" over complex selectors
+- LOOK for actual class names and IDs in the code provided
+
+ACTION RULES:
+1. First step: Navigate to "/" with action="navigate"
+2. For input fields: Use action="type" with selector and value (the text to type)
+3. For buttons: Use action="click" with selector
+4. For scrolling: Use action="scroll"
+
+EXAMPLE for a task manager:
+[
+  {"id":"user-1","action":"navigate","url":"/","speechText":"Welcome to the task manager application."},
+  {"id":"user-2","action":"type","selector":"input[type='text']","value":"Buy groceries","speechText":"Let me add a new task. I'll type the task title here."},
+  {"id":"user-3","action":"type","selector":"textarea","value":"Get milk, eggs, and bread","speechText":"Now I'll add a description for more details."},
+  {"id":"user-4","action":"click","selector":"button","speechText":"Finally, I'll click the add button to create the task."},
+  {"id":"user-5","action":"scroll","speechText":"Let's scroll down to see our tasks."}
+]
+
+Return ONLY a valid JSON array. No markdown code blocks, no explanation text.`
                 },
                 {
                     role: 'user',
-                    content: `Demo for: ${analysis.name} (${analysis.type})`
+                    content: `Project: ${analysis.name} (${analysis.type})
+Frameworks: ${analysis.frameworks.join(', ')}
+
+Analyze this code and generate demo steps. Look carefully for:
+- Form elements: <input>, <textarea>, <button>, <form>
+- CSS classes and IDs used in the code
+- What the application actually does
+
+CODE:
+${codeContext.substring(0, 6000)}`
                 }
             ],
-            temperature: 0.5,
-            max_tokens: 1000
+            temperature: 0.2, // Lower temperature for more accurate/consistent output
+            max_tokens: 1500
         });
         const content = response.choices[0].message.content || '[]';
         console.log('AI response for userSteps:', content);
@@ -463,24 +514,24 @@ Return ONLY valid JSON array.`
         catch (e) {
             console.error('Error parsing user steps:', e);
         }
-        // Fallback: return default demo steps so End-User Demo always works
+        // Fallback: return generic demo steps based on what we know
         console.log('Using fallback default user steps');
         return [
             {
                 id: 'user-1',
                 action: 'navigate',
                 url: '/',
-                speechText: `Welcome! Let's explore the ${analysis.name} application. This is the main page where you can see all the key features.`
+                speechText: `Welcome to ${analysis.name}! This is the main page of the application.`
             },
             {
                 id: 'user-2',
                 action: 'scroll',
-                speechText: 'Let me scroll down to show you more content on this page.'
+                speechText: 'Let me scroll down to show you the content on this page.'
             },
             {
                 id: 'user-3',
                 action: 'scroll',
-                speechText: 'As you can see, the application provides a clean and intuitive interface for users.'
+                speechText: 'The application is built with ' + (analysis.frameworks.join(' and ') || 'modern web technologies') + '.'
             }
         ];
     }
@@ -527,6 +578,249 @@ Current context:
         const webProjectTypes = ['React Application', 'Vue Application', 'Angular Application', 'Next.js Application', 'Node.js Server', 'NestJS Application', 'Django Application', 'Flask Application', 'FastAPI Application'];
         return analysis.frameworks.some(f => webFrameworks.includes(f)) ||
             webProjectTypes.includes(analysis.type);
+    }
+    /**
+     * Generate comprehensive application documentation using AI
+     * This is triggered after completing a developer demo walkthrough
+     */
+    async generateDocumentation(rootPath, apiKey, demoScript) {
+        // Get provider configuration
+        const provider = vscode.workspace.getConfiguration('codenarrator').get('aiProvider') || 'groq';
+        const config = PROVIDERS[provider] || PROVIDERS.groq;
+        this.model = config.model;
+        this.openai = new openai_1.default({
+            apiKey,
+            baseURL: config.baseURL
+        });
+        console.log(`Generating documentation using ${provider} with model ${this.model}`);
+        // Step 1: Analyze project structure
+        const projectAnalysis = await this.analyzeProject(rootPath);
+        // Step 2: Get file tree
+        const fileTree = await this.getFileTree(rootPath, 5);
+        // Step 3: Identify and read all key files (more comprehensive for docs)
+        const keyFiles = await this.identifyKeyFilesForDocs(fileTree, projectAnalysis);
+        const fileContents = await this.readKeyFilesForDocs(rootPath, keyFiles);
+        // Step 4: Generate documentation in parts to handle token limits
+        const part1 = await this.generateDocPart1(projectAnalysis, fileTree, fileContents);
+        const part2 = await this.generateDocPart2(projectAnalysis, fileContents, demoScript);
+        // Combine parts into final document
+        const fullDoc = this.combineDocumentation(projectAnalysis, part1, part2);
+        return fullDoc;
+    }
+    /**
+     * Identify key files for documentation (more comprehensive than demo)
+     */
+    async identifyKeyFilesForDocs(fileTree, analysis) {
+        if (!this.openai)
+            throw new Error('OpenAI not initialized');
+        const response = await this.openai.chat.completions.create({
+            model: this.model,
+            messages: [
+                {
+                    role: 'system',
+                    content: `You are a code analysis expert. Identify the 6-8 MOST important files for generating comprehensive documentation of this ${analysis.type} project.
+
+Include: entry points, main logic, key components, services, API routes, models/types, configuration files.
+
+Return ONLY a JSON array of file paths. Example: ["src/index.ts", "src/App.tsx", "src/services/api.ts"]`
+                },
+                {
+                    role: 'user',
+                    content: `Project: ${analysis.name} (${analysis.type})
+Frameworks: ${analysis.frameworks.join(', ')}
+
+Files:
+${fileTree.substring(0, 3000)}`
+                }
+            ],
+            temperature: 0.3,
+            max_tokens: 600
+        });
+        const content = response.choices[0].message.content || '[]';
+        try {
+            const match = content.match(/\[[\s\S]*\]/);
+            if (match) {
+                return JSON.parse(match[0]);
+            }
+        }
+        catch (e) {
+            console.error('Error parsing key files for docs:', e);
+        }
+        return analysis.entryPoints;
+    }
+    /**
+     * Read key files for documentation (with higher limits)
+     */
+    async readKeyFilesForDocs(rootPath, keyFiles) {
+        const contents = new Map();
+        const maxFiles = 8;
+        const maxContentPerFile = 4000;
+        const limitedFiles = keyFiles.slice(0, maxFiles);
+        for (const file of limitedFiles) {
+            const fullPath = path.join(rootPath, file);
+            try {
+                if (fs.existsSync(fullPath)) {
+                    const content = fs.readFileSync(fullPath, 'utf-8');
+                    contents.set(file, content.substring(0, maxContentPerFile));
+                }
+            }
+            catch (e) {
+                console.error(`Error reading file ${file}:`, e);
+            }
+        }
+        return contents;
+    }
+    /**
+     * Generate Part 1: High-Level Overview
+     */
+    async generateDocPart1(analysis, fileTree, fileContents) {
+        if (!this.openai)
+            throw new Error('OpenAI not initialized');
+        let filesPrompt = '';
+        fileContents.forEach((content, filePath) => {
+            filesPrompt += `\n=== ${filePath} ===\n${content.substring(0, 2000)}`;
+        });
+        const response = await this.openai.chat.completions.create({
+            model: this.model,
+            messages: [
+                {
+                    role: 'system',
+                    content: `You are a Senior Technical Lead and Documentation Specialist. Generate Part 1 of a comprehensive System Architecture documentation.
+
+Create these sections in Markdown format:
+
+## 1. High-Level Overview
+
+### 1.1 Business Logic Summary
+Explain the core problem this application solves and the primary business value it provides.
+
+### 1.2 Architecture Overview
+Describe the high-level architecture (e.g., MVC, Microservices, Monolith) and create an ASCII diagram showing the main components and their relationships.
+
+### 1.3 Technology Stack
+Create a table listing all technologies, frameworks, and libraries used.
+
+### 1.4 Code Setup & Installation
+Explain how to set up the environment, install dependencies, and run the application locally.
+
+Be thorough but concise. Use proper Markdown formatting with tables and code blocks where appropriate.`
+                },
+                {
+                    role: 'user',
+                    content: `Project: ${analysis.name}
+Type: ${analysis.type}
+Frameworks: ${analysis.frameworks.join(', ')}
+Languages: ${analysis.languages.join(', ')}
+
+File Structure:
+${fileTree.substring(0, 2000)}
+
+Key Files:
+${filesPrompt.substring(0, 6000)}`
+                }
+            ],
+            temperature: 0.5,
+            max_tokens: 3000
+        });
+        return response.choices[0].message.content || '';
+    }
+    /**
+     * Generate Part 2: Feature Documentation with flowcharts
+     */
+    async generateDocPart2(analysis, fileContents, demoScript) {
+        if (!this.openai)
+            throw new Error('OpenAI not initialized');
+        let filesPrompt = '';
+        fileContents.forEach((content, filePath) => {
+            filesPrompt += `\n=== ${filePath} ===\n${content.substring(0, 2000)}`;
+        });
+        // Include demo steps as context if available
+        let demoContext = '';
+        if (demoScript?.steps) {
+            demoContext = `\nDemo Walkthrough Steps:\n${demoScript.steps.map((s) => `- ${s.title || s.filePath}: ${s.speechText?.substring(0, 100)}`).join('\n')}`;
+        }
+        const response = await this.openai.chat.completions.create({
+            model: this.model,
+            messages: [
+                {
+                    role: 'system',
+                    content: `You are a Senior Technical Lead and Documentation Specialist. Generate Part 2: Feature Documentation.
+
+Identify 3-5 key features in this application. For EACH feature, use this EXACT format:
+
+## [Feature Name]
+
+### 1. Workflow Overview
+Step-by-step explanation of how a user request travels through the system.
+
+### 2. Flowchart (Mermaid.js)
+\`\`\`mermaid
+flowchart TD
+    A[Start] --> B[Process]
+    B --> C{Decision}
+    C -->|Yes| D[Action 1]
+    C -->|No| E[Action 2]
+    D --> F[End]
+    E --> F
+\`\`\`
+
+### 3. File & Function Map
+| File Path | Function Name | Responsibility |
+|-----------|---------------|----------------|
+| path/file.ts | functionName | What it does |
+
+### 4. Dependencies
+List external services, libraries, or internal modules this feature uses.
+
+---
+
+Be specific and accurate based on the code provided. Each flowchart should accurately represent the code logic.`
+                },
+                {
+                    role: 'user',
+                    content: `Project: ${analysis.name} (${analysis.type})
+Frameworks: ${analysis.frameworks.join(', ')}
+${demoContext}
+
+Key Files:
+${filesPrompt.substring(0, 8000)}`
+                }
+            ],
+            temperature: 0.5,
+            max_tokens: 4000
+        });
+        return response.choices[0].message.content || '';
+    }
+    /**
+     * Combine all documentation parts into final document
+     */
+    combineDocumentation(analysis, part1, part2) {
+        const header = `# ${analysis.name} - System Architecture and Feature Documentation
+
+> Auto-generated by CodeNarrator AI on ${new Date().toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+        })}
+
+---
+
+`;
+        const tableOfContents = `## Table of Contents
+
+1. [High-Level Overview](#1-high-level-overview)
+   - [Business Logic Summary](#11-business-logic-summary)
+   - [Architecture Overview](#12-architecture-overview)
+   - [Technology Stack](#13-technology-stack)
+   - [Code Setup & Installation](#14-code-setup--installation)
+2. [Feature Documentation](#feature-documentation)
+
+---
+
+`;
+        return header + tableOfContents + part1 + '\n\n---\n\n# Feature Documentation\n\n' + part2;
     }
 }
 exports.Scanner = Scanner;

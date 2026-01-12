@@ -77,6 +77,10 @@
       {
         "command": "codenarrator.setupVoice",
         "title": "CodeNarrator: Setup Voice Input"
+      },
+      {
+        "command": "codenarrator.generateDocumentation",
+        "title": "CodeNarrator: Generate Application Documentation"
       }
     ],
     "configuration": {
