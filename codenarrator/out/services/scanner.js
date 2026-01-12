@@ -57,6 +57,33 @@ const PROVIDERS = {
 const MAX_FILE_CONTENT_LENGTH = 2500; // Reduced from 8000
 const MAX_KEY_FILES = 5; // Increased from 4 to capture more UI files
 const MAX_FILE_TREE_LENGTH = 1500; // Limit file tree size
+// Sensitive file patterns to skip during demo generation
+const SENSITIVE_FILE_PATTERNS = [
+    // Environment and secrets
+    '.env', '.env.local', '.env.development', '.env.production', '.env.test',
+    '.env.staging', 'secrets.json', 'secrets.yaml', 'secrets.yml',
+    // Credentials and keys
+    'credentials.json', 'serviceAccountKey.json', 'firebase-adminsdk',
+    '.pem', '.key', '.cert', '.crt', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519',
+    // Config files that may contain secrets
+    'config.production.json', 'config.prod.json', 'database.yml',
+    // Auth related
+    'auth.config', 'oauth', '.htpasswd', '.htaccess',
+    // Cloud provider configs
+    'aws-credentials', '.aws/credentials', 'gcloud', 'azure',
+    // API keys
+    'apikeys', 'api-keys', 'api_keys',
+    // Docker secrets
+    'docker-compose.override', '.dockerconfigjson',
+    // CI/CD secrets
+    '.github/workflows', 'gitlab-ci', 'jenkins', 'travis.yml',
+    // Private
+    'private', 'secret', 'password', 'token'
+];
+// File extensions to always skip
+const SENSITIVE_EXTENSIONS = [
+    '.pem', '.key', '.cert', '.crt', '.p12', '.pfx', '.jks'
+];
 class Scanner {
     constructor() {
         this.openai = null;
@@ -261,7 +288,7 @@ class Scanner {
         return undefined;
     }
     /**
-     * Get file tree structure
+     * Get file tree structure (excluding sensitive files)
      */
     async getFileTree(rootPath, maxDepth = 4) {
         const ignorePatterns = [
@@ -269,7 +296,13 @@ class Scanner {
             '.vscode', '.idea', 'coverage', '.nyc_output', 'vendor', '.cache'
         ];
         const ignoreExtensions = [
-            '.lock', '.log', '.map', '.min.js', '.min.css', '.ico', '.png', '.jpg', '.jpeg', '.gif', '.svg'
+            '.lock', '.log', '.map', '.min.js', '.min.css', '.ico', '.png', '.jpg', '.jpeg', '.gif', '.svg',
+            ...SENSITIVE_EXTENSIONS // Also ignore sensitive file extensions
+        ];
+        // Sensitive file name patterns to hide from tree
+        const sensitiveNamePatterns = [
+            '.env', 'secrets', 'credentials', 'serviceAccountKey', 'private',
+            'apikey', 'api-key', 'api_key', '.pem', '.key', '.cert', 'password', 'token'
         ];
         const buildTree = (dir, depth = 0, prefix = '') => {
             if (depth > maxDepth)
@@ -284,6 +317,10 @@ class Scanner {
                         return false;
                     const ext = path.extname(item);
                     if (ignoreExtensions.includes(ext))
+                        return false;
+                    // Skip files matching sensitive patterns
+                    const lowerItem = item.toLowerCase();
+                    if (sensitiveNamePatterns.some(pattern => lowerItem.includes(pattern)))
                         return false;
                     return true;
                 });
@@ -332,7 +369,14 @@ Prioritize in this order:
 2. Page/Route components (pages/, routes/, views/)
 3. Key UI components (components with forms, buttons, navigation)
 4. API routes or services
-5. Configuration files
+5. Configuration files (package.json, tsconfig.json - NOT .env files)
+
+CRITICAL: NEVER include sensitive files:
+- NO .env, .env.local, .env.production, or any environment files
+- NO credentials.json, secrets.json, serviceAccountKey files
+- NO .pem, .key, .cert, .crt files
+- NO files with 'secret', 'password', 'token', 'apikey' in the name
+- NO private key files or authentication configs
 
 Return ONLY a JSON array of file paths. Example: ["src/App.tsx", "src/pages/Home.tsx", "src/components/Header.tsx"]`
                 },
@@ -363,19 +407,22 @@ ${fileTree.substring(0, MAX_FILE_TREE_LENGTH)}`
         return analysis.entryPoints;
     }
     /**
-     * Read content of key files
+     * Read content of key files (excluding sensitive files)
+     * Adds line numbers to content for accurate AI reference
      */
     async readKeyFiles(rootPath, keyFiles) {
         const contents = new Map();
-        // Limit to MAX_KEY_FILES to reduce tokens
-        const limitedFiles = keyFiles.slice(0, MAX_KEY_FILES);
+        // Filter out sensitive files first, then limit to MAX_KEY_FILES
+        const safeFiles = keyFiles.filter(file => !this.isSensitiveFile(file));
+        const limitedFiles = safeFiles.slice(0, MAX_KEY_FILES);
         for (const file of limitedFiles) {
             const fullPath = path.join(rootPath, file);
             try {
                 if (fs.existsSync(fullPath)) {
-                    const content = fs.readFileSync(fullPath, 'utf-8');
-                    // Limit content size to stay under Groq free tier TPM limits
-                    contents.set(file, content.substring(0, MAX_FILE_CONTENT_LENGTH));
+                    const rawContent = fs.readFileSync(fullPath, 'utf-8');
+                    // Add line numbers to help AI reference exact lines
+                    const numberedContent = this.addLineNumbers(rawContent, MAX_FILE_CONTENT_LENGTH);
+                    contents.set(file, numberedContent);
                 }
             }
             catch (e) {
@@ -385,14 +432,59 @@ ${fileTree.substring(0, MAX_FILE_TREE_LENGTH)}`
         return contents;
     }
     /**
-     * Generate demo steps using AI
+     * Add line numbers to content for accurate AI reference
+     * Format: "  1: code here"
+     */
+    addLineNumbers(content, maxLength) {
+        const lines = content.split('\n');
+        let result = '';
+        let currentLength = 0;
+        for (let i = 0; i < lines.length; i++) {
+            const lineNum = i + 1; // 1-based line numbers
+            const paddedNum = String(lineNum).padStart(4, ' ');
+            const numberedLine = `${paddedNum}: ${lines[i]}\n`;
+            // Check if adding this line would exceed the limit
+            if (currentLength + numberedLine.length > maxLength) {
+                // Add truncation notice
+                result += `\n... (truncated at line ${lineNum - 1}, file continues) ...\n`;
+                break;
+            }
+            result += numberedLine;
+            currentLength += numberedLine.length;
+        }
+        return result;
+    }
+    /**
+     * Check if a file path matches sensitive patterns
+     */
+    isSensitiveFile(filePath) {
+        const lowerPath = filePath.toLowerCase();
+        // Check sensitive extensions
+        for (const ext of SENSITIVE_EXTENSIONS) {
+            if (lowerPath.endsWith(ext))
+                return true;
+        }
+        // Check sensitive patterns
+        for (const pattern of SENSITIVE_FILE_PATTERNS) {
+            if (lowerPath.includes(pattern.toLowerCase()))
+                return true;
+        }
+        return false;
+    }
+    /**
+     * Generate demo steps using AI with comprehensive feature analysis
      */
     async generateSteps(fileContents, analysis) {
         if (!this.openai)
             throw new Error('OpenAI not initialized');
-        // Prepare file contents for prompt (already limited by readKeyFiles)
+        // Filter out sensitive files and prepare content
         let filesPrompt = '';
         fileContents.forEach((content, filePath) => {
+            // Skip sensitive files
+            if (this.isSensitiveFile(filePath)) {
+                console.log(`Skipping sensitive file: ${filePath}`);
+                return;
+            }
             filesPrompt += `\n=== ${filePath} ===\n${content}`;
         });
         const response = await this.openai.chat.completions.create({
@@ -400,14 +492,64 @@ ${fileTree.substring(0, MAX_FILE_TREE_LENGTH)}`
             messages: [
                 {
                     role: 'system',
-                    content: `Generate a JSON array of 4-6 demo steps for a code walkthrough. Each step: {"id":"step-1","filePath":"path","startLine":1,"endLine":10,"title":"Title","speechText":"Brief explanation"}. Return ONLY valid JSON array.`
+                    content: `You are a Senior Technical Lead creating an interactive code walkthrough demo. Analyze the codebase and generate a structured demo script.
+
+## Your Task
+Create 4-6 demo steps that guide a developer through understanding this application's architecture and key features.
+
+## CRITICAL: Line Number Accuracy
+Each file is provided with LINE NUMBERS in the format "   1: code here". 
+You MUST use the EXACT line numbers shown in the code. Look at the number before the colon.
+Example: If you see "  15: function App() {" the startLine should be 15.
+DO NOT GUESS line numbers - read them from the provided code.
+
+## Analysis Approach
+1. **Identify Core Features**: What are the 2-3 main features this application provides?
+2. **Trace Data Flow**: For each feature, how does data flow from UI → Logic → Data?
+3. **Find Key Code Sections**: Which functions/components are essential to understand?
+
+## Step Generation Rules
+For EACH demo step, focus on ONE of these:
+- **Architecture Overview**: Entry point, project structure, tech stack
+- **Feature Implementation**: Core business logic, state management
+- **UI Components**: Key interactive elements, forms, navigation
+- **Data Layer**: API calls, database interactions, data transformations
+- **Integration Points**: External services, middleware, utilities
+
+## Output Format
+Return a JSON array where each step includes:
+{
+  "id": "step-1",
+  "filePath": "exact/path/to/file.ts",
+  "startLine": <EXACT line number from the code - look at the number before the colon>,
+  "endLine": <EXACT ending line number - should be 5-15 lines after startLine>,
+  "title": "Short descriptive title (3-5 words)",
+  "speechText": "Natural explanation (2-3 sentences) describing what this code does and WHY it matters."
+}
+
+## Important Guidelines
+- USE THE EXACT LINE NUMBERS shown in the code (the numbers before the colon)
+- Start with the entry point or main component
+- Keep line ranges focused (5-15 lines) on the specific code being explained
+- Ensure endLine > startLine and both are valid numbers from the file
+- Progress logically through the feature flow
+- Keep speechText conversational and educational
+- NEVER reference .env files, secrets, credentials, or API keys
+
+Return ONLY a valid JSON array. No markdown, no explanation text.`
                 },
                 {
                     role: 'user',
-                    content: `${analysis.name} (${analysis.type})\n${filesPrompt}`
+                    content: `Project: ${analysis.name}
+Type: ${analysis.type}
+Frameworks: ${analysis.frameworks.join(', ')}
+Languages: ${analysis.languages.join(', ')}
+
+Key Files to Analyze (with line numbers shown as "LINE_NUM: code"):
+${filesPrompt}`
                 }
             ],
-            temperature: 0.5,
+            temperature: 0.3, // Lower temperature for more accurate line number extraction
             max_tokens: 3000
         });
         const content = response.choices[0].message.content || '[]';

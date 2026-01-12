@@ -130,9 +130,19 @@ class DemoPlayer {
                 preview: false,
                 preserveFocus: false
             });
-            // 2. Highlight the relevant lines
-            const startLine = Math.max(0, step.startLine - 1);
-            const endLine = Math.min(document.lineCount - 1, step.endLine - 1);
+            // 2. Validate and fix line numbers
+            // Ensure startLine and endLine are valid numbers
+            let startLine = typeof step.startLine === 'number' ? step.startLine : parseInt(step.startLine) || 1;
+            let endLine = typeof step.endLine === 'number' ? step.endLine : parseInt(step.endLine) || startLine + 10;
+            // Convert to 0-based index and clamp to valid range
+            startLine = Math.max(0, Math.min(startLine - 1, document.lineCount - 1));
+            endLine = Math.max(startLine, Math.min(endLine - 1, document.lineCount - 1));
+            // Ensure we have at least 1 line highlighted
+            if (endLine < startLine) {
+                endLine = Math.min(startLine + 5, document.lineCount - 1);
+            }
+            // Log for debugging
+            console.log(`Step ${step.id}: Highlighting lines ${startLine + 1}-${endLine + 1} in ${step.filePath} (file has ${document.lineCount} lines)`);
             const range = new vscode.Range(new vscode.Position(startLine, 0), new vscode.Position(endLine, document.lineAt(endLine).text.length));
             if (this.highlightDecoration) {
                 editor.setDecorations(this.highlightDecoration, [range]);
