@@ -156,8 +156,9 @@ async function handleWebviewMessage(message: any, context: vscode.ExtensionConte
             break;
 
         case 'startRecording':
-            // Use VS Code's native voice input (requires VS Code Speech extension)
-            await promptVoiceInput();
+            // Open browser-based audio recorder with full mic access
+            // This bypasses VS Code webview sandbox restrictions
+            await startAudioRecording();
             break;
 
         case 'stopRecording':
@@ -518,13 +519,39 @@ async function promptVoiceInput(): Promise<void> {
 async function startAudioRecording(): Promise<void> {
     sidebarProvider.postMessage({ 
         command: 'status', 
-        text: 'Opening voice recorder...', 
+        text: '🎤 Opening voice recorder in browser...', 
         type: 'info' 
     });
 
+    // Check if Whisper API is configured
+    if (!whisperService.isConfigured()) {
+        const choice = await vscode.window.showErrorMessage(
+            'API key required for voice transcription. Please configure your Groq or OpenAI API key.',
+            'Set API Key',
+            'Cancel'
+        );
+        if (choice === 'Set API Key') {
+            await setApiKey();
+        }
+        sidebarProvider.postMessage({ 
+            command: 'status', 
+            text: 'API key required for voice input', 
+            type: 'error' 
+        });
+        return;
+    }
+
     try {
+        vscode.window.showInformationMessage('🎤 Voice Recorder opened in browser. Speak your question and click stop when done.');
+        
         await audioRecorderService.startRecording(async (audioData: string, mimeType: string) => {
-            console.log('[AudioRecorder] Received audio, transcribing...');
+            console.log('[AudioRecorder] Received audio, transcribing with Whisper...');
+            
+            sidebarProvider.postMessage({ 
+                command: 'status', 
+                text: '🔄 Transcribing speech with Whisper...', 
+                type: 'info' 
+            });
             
             // Transcribe the recorded audio
             await transcribeAudio(audioData, mimeType);

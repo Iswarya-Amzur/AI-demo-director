@@ -54,9 +54,9 @@ const PROVIDERS = {
     }
 };
 // Token limits for Groq free tier - reduce content to stay under 12K TPM
-const MAX_FILE_CONTENT_LENGTH = 2500; // Reduced from 8000
-const MAX_KEY_FILES = 5; // Increased from 4 to capture more UI files
-const MAX_FILE_TREE_LENGTH = 1500; // Limit file tree size
+const MAX_FILE_CONTENT_LENGTH = 3000; // Increased for better feature coverage
+const MAX_KEY_FILES = 20; // Increased to capture files across multiple features
+const MAX_FILE_TREE_LENGTH = 2000; // Increased for larger projects
 // Sensitive file patterns to skip during demo generation
 const SENSITIVE_FILE_PATTERNS = [
     // Environment and secrets
@@ -362,23 +362,31 @@ class Scanner {
             messages: [
                 {
                     role: 'system',
-                    content: `You are a code analysis expert. Identify the 4-5 MOST important files for understanding this ${analysis.type} project.
+                    content: `You are a code analysis expert. Identify the MOST important files for understanding this ${analysis.type} project.
 
-Prioritize in this order:
+## Goal
+Select files that cover AT LEAST 3 distinct features of the application.
+
+## File Selection Strategy
+1. **Entry Point** (1 file): Main app file (index.ts, App.tsx, main.ts)
+2. **Feature 1 Files** : Core feature - main component + logic/service
+3. **Feature 2 Files** : Secondary feature - component + handler
+4. **Feature 3 Files** : Third feature or utility - component + API/data layer
+5. **Shared/Config** : Shared utilities, types, or config
+
+## Priority Order
 1. Main entry points (index.ts, App.tsx, main.ts)
 2. Page/Route components (pages/, routes/, views/)
-3. Key UI components (components with forms, buttons, navigation)
-4. API routes or services
-5. Configuration files (package.json, tsconfig.json - NOT .env files)
+3. Feature-specific components with business logic
+4. Services, hooks, or utilities that handle data
+5. API routes or data layer files
 
 CRITICAL: NEVER include sensitive files:
 - NO .env, .env.local, .env.production, or any environment files
 - NO credentials.json, secrets.json, serviceAccountKey files
-- NO .pem, .key, .cert, .crt files
 - NO files with 'secret', 'password', 'token', 'apikey' in the name
-- NO private key files or authentication configs
 
-Return ONLY a JSON array of file paths. Example: ["src/App.tsx", "src/pages/Home.tsx", "src/components/Header.tsx"]`
+Return ONLY a JSON array of 6-8 file paths. Example: ["src/App.tsx", "src/features/auth/Login.tsx", "src/features/auth/authService.ts", ...]`
                 },
                 {
                     role: 'user',
@@ -492,49 +500,81 @@ ${fileTree.substring(0, MAX_FILE_TREE_LENGTH)}`
             messages: [
                 {
                     role: 'system',
-                    content: `You are a Senior Technical Lead creating an interactive code walkthrough demo. Analyze the codebase and generate a structured demo script.
+                    content: `You are a Senior Technical Lead creating a comprehensive code walkthrough demo. Generate a FEATURE-BASED demo script with DETAILED explanations.
 
 ## Your Task
-Create 4-6 demo steps that guide a developer through understanding this application's architecture and key features.
+Create 12-15 demo steps organized around the TOP 3 FEATURES of this application.
+Each step must provide COMPREHENSIVE feature understanding, not just brief descriptions.
+
+## REQUIRED STRUCTURE (Follow this exactly)
+
+### Introduction (2 steps)
+- Step 1: **Architecture Overview** - Entry point, tech stack, how the app initializes
+- Step 2: **Project Structure** - Key folders, file organization, design patterns used
+
+### Feature 1: [Name the primary feature] (4 steps)
+- Step 3: **Feature Overview** - What this feature does, its business value, entry point
+- Step 4: **Workflow & Data Flow** - How requests travel through the system (trigger → logic → data → response)
+- Step 5: **Core Implementation** - Main functions, their responsibilities, how they connect
+- Step 6: **Integration & Dependencies** - APIs called, external services, middleware used
+
+### Feature 2: [Name the secondary feature] (4 steps)
+- Step 7: **Feature Overview** - Purpose and business value
+- Step 8: **Workflow & Data Flow** - Request flow from UI to data layer
+- Step 9: **Core Implementation** - Key functions and their roles
+- Step 10: **Integration & Dependencies** - How it connects to other parts
+
+### Feature 3: [Name the third feature] (4 steps)
+- Step 11: **Feature Overview** - Purpose and value
+- Step 12: **Workflow & Data Flow** - System flow
+- Step 13: **Core Implementation** - Key code
+- Step 14-15: **Integration & Utilities** - Supporting code and connections
 
 ## CRITICAL: Line Number Accuracy
 Each file is provided with LINE NUMBERS in the format "   1: code here". 
-You MUST use the EXACT line numbers shown in the code. Look at the number before the colon.
-Example: If you see "  15: function App() {" the startLine should be 15.
-DO NOT GUESS line numbers - read them from the provided code.
-
-## Analysis Approach
-1. **Identify Core Features**: What are the 2-3 main features this application provides?
-2. **Trace Data Flow**: For each feature, how does data flow from UI → Logic → Data?
-3. **Find Key Code Sections**: Which functions/components are essential to understand?
-
-## Step Generation Rules
-For EACH demo step, focus on ONE of these:
-- **Architecture Overview**: Entry point, project structure, tech stack
-- **Feature Implementation**: Core business logic, state management
-- **UI Components**: Key interactive elements, forms, navigation
-- **Data Layer**: API calls, database interactions, data transformations
-- **Integration Points**: External services, middleware, utilities
+You MUST use the EXACT line numbers shown. Example: "  15: function App()" means startLine is 15.
 
 ## Output Format
 Return a JSON array where each step includes:
 {
   "id": "step-1",
   "filePath": "exact/path/to/file.ts",
-  "startLine": <EXACT line number from the code - look at the number before the colon>,
-  "endLine": <EXACT ending line number - should be 5-15 lines after startLine>,
-  "title": "Short descriptive title (3-5 words)",
-  "speechText": "Natural explanation (2-3 sentences) describing what this code does and WHY it matters."
+  "startLine": <EXACT line number from the code>,
+  "endLine": <ending line number, 5-15 lines after startLine>,
+  "title": "[Feature] - [Aspect]",
+  "speechText": "<COMPREHENSIVE explanation - see below>"
 }
 
+## speechText Requirements (IMPORTANT!)
+Each speechText MUST be 4-6 sentences and include:
+
+For **Overview** steps:
+"This is the [feature name] feature which [business purpose]. It allows users to [user action]. The workflow starts when [trigger], then [process], and finally [result]. This feature depends on [key dependencies]."
+
+For **Workflow** steps:
+"Let me walk you through how data flows in this feature. When a user [trigger action], this function [what it does]. It then calls [next function/service] which [its role]. The data is [transformed/validated/stored] and finally [response/update]. This follows the [pattern name] pattern."
+
+For **Implementation** steps:
+"This function [name] is responsible for [specific task]. It takes [inputs] and [what it does with them]. Notice how it [key technique or pattern]. This connects to [other parts] by [how it integrates]. Error handling is done through [mechanism]."
+
+For **Integration** steps:
+"This feature integrates with [services/modules]. The API endpoint [URL] handles [what]. It uses [middleware] for [purpose]. External dependencies include [list]. The response flows back through [path] to update the UI."
+
+## Title Format
+"[Feature Name] - [Step Type]"
+Examples:
+- "Architecture - App Entry Point"
+- "Auth Feature - Workflow Overview"
+- "Auth Feature - Login Implementation"
+- "Tasks Feature - API Integration"
+
 ## Important Guidelines
-- USE THE EXACT LINE NUMBERS shown in the code (the numbers before the colon)
-- Start with the entry point or main component
-- Keep line ranges focused (5-15 lines) on the specific code being explained
-- Ensure endLine > startLine and both are valid numbers from the file
-- Progress logically through the feature flow
-- Keep speechText conversational and educational
-- NEVER reference .env files, secrets, credentials, or API keys
+- Generate 12-15 steps (not less!)
+- speechText must be 4-6 sentences with SPECIFIC details from the code
+- Mention actual function names, file names, and how they connect
+- Explain the "WHY" and "HOW", not just "WHAT"
+- USE EXACT LINE NUMBERS from the numbered code
+- NEVER reference .env files, secrets, or credentials
 
 Return ONLY a valid JSON array. No markdown, no explanation text.`
                 },
@@ -549,8 +589,8 @@ Key Files to Analyze (with line numbers shown as "LINE_NUM: code"):
 ${filesPrompt}`
                 }
             ],
-            temperature: 0.3, // Lower temperature for more accurate line number extraction
-            max_tokens: 3000
+            temperature: 0.3,
+            max_tokens: 6000 // Increased for comprehensive feature explanations
         });
         const content = response.choices[0].message.content || '[]';
         try {

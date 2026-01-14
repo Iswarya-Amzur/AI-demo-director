@@ -399,13 +399,13 @@ class SidebarProvider {
     <!-- Voice Interaction -->
     <div class="section">
         <div class="section-title">Ask a Question</div>
-        <div class="voice-indicator" id="voiceIndicator">Type below or click mic to speak</div>
-        <button id="micButton" class="btn-mic" onclick="toggleListening()" title="Click to speak">🎤</button>
+        <div class="voice-indicator" id="voiceIndicator">Click mic for voice input (opens browser)</div>
+        <button id="micButton" class="btn-mic" onclick="toggleListening()" title="Click to speak (opens voice recorder)">🎤</button>
         <div id="micStatus" style="text-align: center; font-size: 0.8em; color: var(--vscode-descriptionForeground); margin-bottom: 10px;">
-            Click mic or use text input below
+            Click mic to record (uses Whisper AI)
         </div>
         <div class="question-input-container">
-            <input type="text" id="questionInput" class="question-input" placeholder="Type your question here..." onkeypress="handleQuestionKeypress(event)" />
+            <input type="text" id="questionInput" class="question-input" placeholder="Or type your question here..." onkeypress="handleQuestionKeypress(event)" />
             <button class="btn-send" onclick="sendTypedQuestion()">Ask</button>
         </div>
     </div>
@@ -651,11 +651,11 @@ class SidebarProvider {
                 console.log('Browser audio recording not available:', error.message);
                 
                 // Microphone access denied or not available in VS Code webview
-                // Fall back to VS Code's input method
-                micStatus.textContent = 'Mic not available. Opening text input...';
-                updateVoiceIndicator('Mic not available in VS Code sidebar', '');
+                // Fall back to browser-based recording with Whisper transcription
+                micStatus.textContent = 'Opening voice recorder in browser...';
+                updateVoiceIndicator('Opening external recorder...', '');
                 
-                // Tell extension to use alternative input method
+                // Tell extension to open browser-based recorder
                 vscode.postMessage({ command: 'startRecording' });
             }
         }
