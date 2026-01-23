@@ -1,8 +1,8 @@
 {
   "name": "codenarrator-ai",
   "displayName": "CodeNarrator AI",
-  "description": "Zero-config VS Code extension that auto-scans your codebase, generates a demo script, and delivers a voice-guided interactive walkthrough",
-  "version": "1.0.0",
+  "description": "Zero-config extension for VS Code and Cursor that auto-scans your codebase, generates a demo script, and delivers a voice-guided interactive walkthrough with native microphone support",
+  "version": "1.0.1",
   "publisher": "codenarrator",
   "icon": "media/icon.png",
   "engines": {
@@ -22,7 +22,11 @@
     "code explanation",
     "onboarding",
     "speech-to-text",
-    "whisper"
+    "whisper",
+    "cursor",
+    "cursor-compatible",
+    "microphone",
+    "audio"
   ],
   "extensionPack": [],
   "extensionDependencies": [],

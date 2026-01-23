@@ -43,6 +43,7 @@ const browserDemo_1 = require("./services/browserDemo");
 const whisperService_1 = require("./services/whisperService");
 const voiceInputService_1 = require("./services/voiceInputService");
 const audioRecorderService_1 = require("./services/audioRecorderService");
+const ideDetectionService_1 = require("./services/ideDetectionService");
 let sidebarProvider;
 let scanner;
 let demoPlayer;
@@ -52,7 +53,10 @@ let voiceInputService;
 let audioRecorderService;
 let waitingForContinue = false;
 function activate(context) {
-    console.log('CodeNarrator AI is now active!');
+    const ideName = ideDetectionService_1.IDEDetectionService.getIDEDisplayName();
+    const capabilities = ideDetectionService_1.IDEDetectionService.getCapabilities();
+    console.log(`CodeNarrator AI is now active in ${ideName}!`);
+    console.log(`IDE Capabilities: Native Audio=${capabilities.nativeWebviewAudio}, Mic Access=${capabilities.webviewMicrophoneAccess}`);
     // Initialize services
     scanner = new scanner_1.Scanner();
     demoPlayer = new demoPlayer_1.DemoPlayer();
@@ -153,6 +157,10 @@ async function handleWebviewMessage(message, context) {
             break;
         case 'stopRecording':
             // Handled by VS Code Speech extension
+            break;
+        case 'showMicPermissionHelp':
+            // Show help for microphone permission issues (mainly for Cursor)
+            showMicPermissionHelp(message.ide);
             break;
         case 'ready':
             console.log('Webview is ready');
@@ -545,12 +553,17 @@ async function setApiKey() {
 async function setupVoiceInput() {
     const voiceStatus = await voiceInputService.getVoiceStatus();
     // Build status message
-    let statusMessage = '## Voice Input Status\n\n';
+    let statusMessage = `## Voice Input Status (${voiceStatus.ideName})\n\n`;
+    // Show native audio status if in Cursor
+    if (voiceStatus.nativeAudioAvailable) {
+        statusMessage += '✅ **Native Microphone** - Available in Cursor!\n';
+        statusMessage += '   Click the mic button in the sidebar to record\n\n';
+    }
     if (voiceStatus.speechExtensionInstalled) {
         statusMessage += '✅ **VS Code Speech** - Installed and ready!\n';
         statusMessage += `   Language: ${voiceStatus.speechLanguage}\n\n`;
     }
-    else {
+    else if (!voiceStatus.nativeAudioAvailable) {
         statusMessage += '❌ **VS Code Speech** - Not installed\n';
         statusMessage += '   Recommended for best voice experience\n\n';
     }
@@ -564,7 +577,7 @@ async function setupVoiceInput() {
     statusMessage += `**Preferred method:** ${voiceStatus.preferredMethod}`;
     // Show options
     const options = [];
-    if (!voiceStatus.speechExtensionInstalled) {
+    if (!voiceStatus.speechExtensionInstalled && !voiceStatus.nativeAudioAvailable) {
         options.push('Install VS Code Speech (Recommended)');
     }
     if (!voiceStatus.whisperApiConfigured) {
@@ -594,6 +607,25 @@ async function setupVoiceInput() {
             await vscode.window.showTextDocument(doc, { preview: true });
             break;
     }
+}
+/**
+ * Show help message for microphone permission issues
+ */
+function showMicPermissionHelp(ideName) {
+    const message = ideName === 'Cursor'
+        ? 'Microphone access was denied. Please allow microphone access in your system settings, then restart Cursor.'
+        : 'Microphone access is not available in VS Code webviews. Use the browser-based recorder or VS Code Speech extension instead.';
+    vscode.window.showWarningMessage(message, 'Open Settings').then(selection => {
+        if (selection === 'Open Settings') {
+            if (ideName === 'Cursor') {
+                // Try to open system privacy settings
+                vscode.env.openExternal(vscode.Uri.parse('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'));
+            }
+            else {
+                vscode.commands.executeCommand('workbench.action.openSettings', 'codenarrator');
+            }
+        }
+    });
 }
 function deactivate() {
     demoPlayer?.stop();

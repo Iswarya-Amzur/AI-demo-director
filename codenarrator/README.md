@@ -1,12 +1,25 @@
 # CodeNarrator AI
 
-🎙️ **Zero-config VS Code extension that auto-scans your codebase, generates a demo script, and delivers a voice-guided interactive walkthrough.**
+🎙️ **Zero-config extension for VS Code and Cursor that auto-scans your codebase, generates a demo script, and delivers a voice-guided interactive walkthrough.**
+
+> **✨ Now with Cursor Support!** Native microphone access in Cursor means you can ask questions vocally without any additional setup.
 
 Perfect for:
 - **Onboarding new developers** to a codebase
 - **Creating product demos** for stakeholders
 - **Recording video tutorials** with AI narration
 - **Code reviews** with automated explanations
+
+---
+
+## 🆚 VS Code vs Cursor
+
+| Feature | VS Code | Cursor |
+|---------|---------|--------|
+| Extension Compatibility | ✅ Full | ✅ Full |
+| Voice Q&A | ✅ Via browser/Speech extension | ✅ **Native mic in sidebar** |
+| Text-to-Speech | ✅ Built-in | ✅ Built-in |
+| AI Demo Generation | ✅ Full | ✅ Full |
 
 ---
 

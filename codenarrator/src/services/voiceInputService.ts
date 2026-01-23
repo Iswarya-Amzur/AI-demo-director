@@ -1,9 +1,13 @@
 import * as vscode from 'vscode';
+import { IDEDetectionService } from './ideDetectionService';
 
 /**
  * VS Code Speech Integration Service
  * Provides speech-to-text using the VS Code Speech extension (ms-vscode.vscode-speech)
  * which uses local on-device processing via Azure Speech SDK
+ * 
+ * Note: In Cursor, native microphone access is available in webviews,
+ * so users can record directly without needing the Speech extension or browser fallback.
  */
 export class VoiceInputService {
     private static readonly SPEECH_EXTENSION_ID = 'ms-vscode.vscode-speech';
@@ -150,12 +154,27 @@ export class VoiceInputService {
         const speechExtensionAvailable = await this.isSpeechExtensionAvailable();
         const config = vscode.workspace.getConfiguration('codenarrator');
         const whisperConfigured = !!config.get<string>('apiKey');
+        const nativeAudioAvailable = IDEDetectionService.supportsNativeWebviewAudio();
+
+        // Determine preferred method based on IDE and available features
+        let preferredMethod: 'native-audio' | 'vscode-speech' | 'whisper-api' | 'text-only';
+        if (nativeAudioAvailable && whisperConfigured) {
+            preferredMethod = 'native-audio';
+        } else if (speechExtensionAvailable) {
+            preferredMethod = 'vscode-speech';
+        } else if (whisperConfigured) {
+            preferredMethod = 'whisper-api';
+        } else {
+            preferredMethod = 'text-only';
+        }
 
         return {
             speechExtensionInstalled: speechExtensionAvailable,
             whisperApiConfigured: whisperConfigured,
-            preferredMethod: speechExtensionAvailable ? 'vscode-speech' : (whisperConfigured ? 'whisper-api' : 'text-only'),
-            speechLanguage: this.getSpeechLanguage()
+            nativeAudioAvailable: nativeAudioAvailable,
+            preferredMethod: preferredMethod,
+            speechLanguage: this.getSpeechLanguage(),
+            ideName: IDEDetectionService.getIDEDisplayName()
         };
     }
 
@@ -163,8 +182,30 @@ export class VoiceInputService {
      * Get recommended setup message for users
      */
     getSetupInstructions(): string {
+        const isCursor = IDEDetectionService.isCursor();
+        
+        if (isCursor) {
+            return `
+## Voice Input Setup (Cursor)
+
+### Native Microphone (Recommended)
+Cursor supports native microphone access in the sidebar!
+- Just click the **🎤 microphone button** to start recording
+- Click again to stop and transcribe with Whisper AI
+- No additional extensions needed
+
+### Option 2: Whisper API
+For cloud-based transcription using OpenAI Whisper:
+1. Set your API key (OpenAI or Groq)
+2. Choose your preferred Whisper model in settings
+3. Use the record button in the sidebar
+
+Both options support multiple languages!
+            `.trim();
+        }
+        
         return `
-## Voice Input Setup
+## Voice Input Setup (VS Code)
 
 ### Option 1: VS Code Speech (Recommended)
 Install the **VS Code Speech** extension for the best experience:
@@ -179,7 +220,10 @@ To install: Run command "Extensions: Install Extension" and search for "VS Code 
 If you prefer cloud-based transcription using OpenAI Whisper:
 1. Set your API key (OpenAI or Groq)
 2. Choose your preferred Whisper model in settings
-3. Use the record button in the sidebar
+3. Use the record button in the sidebar (opens browser recorder)
+
+### Option 3: Try Cursor
+[Cursor](https://cursor.sh) is a VS Code-compatible editor that supports native microphone access in extensions!
 
 Both options support multiple languages!
         `.trim();
@@ -194,8 +238,12 @@ export interface VoiceStatus {
     speechExtensionInstalled: boolean;
     /** Whether Whisper API is configured (API key set) */
     whisperApiConfigured: boolean;
+    /** Whether native audio recording is available (e.g., in Cursor) */
+    nativeAudioAvailable: boolean;
     /** The recommended input method */
-    preferredMethod: 'vscode-speech' | 'whisper-api' | 'text-only';
+    preferredMethod: 'native-audio' | 'vscode-speech' | 'whisper-api' | 'text-only';
     /** Current speech language setting */
     speechLanguage: string;
+    /** Name of the IDE (VS Code, Cursor, etc.) */
+    ideName: string;
 }

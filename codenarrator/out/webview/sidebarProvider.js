@@ -1,10 +1,12 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SidebarProvider = void 0;
+const ideDetectionService_1 = require("../services/ideDetectionService");
 class SidebarProvider {
     constructor(extensionUri) {
         this._messageHandlers = [];
         this._extensionUri = extensionUri;
+        this._ideCapabilities = ideDetectionService_1.IDEDetectionService.getCapabilities();
     }
     /**
      * Called when the webview is created
@@ -45,12 +47,14 @@ class SidebarProvider {
      * Generate the HTML content for the sidebar
      */
     _getHtmlContent(webview) {
+        const isCursor = ideDetectionService_1.IDEDetectionService.isCursor();
+        const ideName = ideDetectionService_1.IDEDetectionService.getIDEDisplayName();
         return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob: mediastream:;">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob: mediastream: data:;">
     <title>CodeNarrator AI</title>
     <style>
         * {
@@ -334,6 +338,7 @@ class SidebarProvider {
     <div class="header">
         <h1>🎙️ CodeNarrator AI</h1>
         <p>Voice-Guided Code Walkthroughs</p>
+        <p style="font-size: 0.7em; opacity: 0.6; margin-top: 4px;">Running in ${ideName}${isCursor ? ' • Native mic enabled' : ''}</p>
     </div>
 
     <!-- Status Box -->
@@ -399,10 +404,10 @@ class SidebarProvider {
     <!-- Voice Interaction -->
     <div class="section">
         <div class="section-title">Ask a Question</div>
-        <div class="voice-indicator" id="voiceIndicator">Click mic for voice input (opens browser)</div>
-        <button id="micButton" class="btn-mic" onclick="toggleListening()" title="Click to speak (opens voice recorder)">🎤</button>
+        <div class="voice-indicator" id="voiceIndicator">${isCursor ? 'Click mic to record your question' : 'Click mic for voice input (opens browser)'}</div>
+        <button id="micButton" class="btn-mic" onclick="toggleListening()" title="${isCursor ? 'Click to record (native mic)' : 'Click to speak (opens voice recorder)'}">🎤</button>
         <div id="micStatus" style="text-align: center; font-size: 0.8em; color: var(--vscode-descriptionForeground); margin-bottom: 10px;">
-            Click mic to record (uses Whisper AI)
+            ${isCursor ? 'Native microphone enabled - Click to record' : 'Click mic to record (uses Whisper AI)'}
         </div>
         <div class="question-input-container">
             <input type="text" id="questionInput" class="question-input" placeholder="Or type your question here..." onkeypress="handleQuestionKeypress(event)" />
@@ -417,6 +422,11 @@ class SidebarProvider {
     <script>
         const vscode = acquireVsCodeApi();
         
+        // IDE Detection - passed from extension
+        const isCursor = ${isCursor};
+        const ideName = '${ideName}';
+        const supportsNativeAudio = ${isCursor};
+        
         // Speech Synthesis
         const synth = window.speechSynthesis;
         let currentUtterance = null;
@@ -427,6 +437,9 @@ class SidebarProvider {
         // State
         let isPlaying = false;
         let isPaused = false;
+        
+        // Log IDE info
+        console.log('[CodeNarrator] Running in ' + ideName + ', Native audio: ' + supportsNativeAudio);
 
         // Handle messages from the extension
         window.addEventListener('message', event => {
@@ -577,6 +590,7 @@ class SidebarProvider {
             const micStatus = document.getElementById('micStatus');
 
             // First, try the browser's MediaRecorder API
+            // This works natively in Cursor, and may work in VS Code depending on version
             try {
                 // Check if getUserMedia is available
                 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -644,19 +658,34 @@ class SidebarProvider {
                 mediaRecorder.start(100); // Collect data every 100ms
                 isRecording = true;
                 micButton.classList.add('listening');
-                updateVoiceIndicator('🎤 Recording... Click to stop', 'listening');
+                const sourceInfo = supportsNativeAudio ? '(native mic)' : '';
+                updateVoiceIndicator('🎤 Recording... Click to stop ' + sourceInfo, 'listening');
                 micStatus.textContent = 'Recording... Click mic again to stop';
+                
+                console.log('[CodeNarrator] Recording started' + (supportsNativeAudio ? ' using native Cursor audio' : ''));
                 
             } catch (error) {
                 console.log('Browser audio recording not available:', error.message);
                 
-                // Microphone access denied or not available in VS Code webview
-                // Fall back to browser-based recording with Whisper transcription
-                micStatus.textContent = 'Opening voice recorder in browser...';
-                updateVoiceIndicator('Opening external recorder...', '');
-                
-                // Tell extension to open browser-based recorder
-                vscode.postMessage({ command: 'startRecording' });
+                // For Cursor, we should have native access - show a more helpful error
+                if (supportsNativeAudio) {
+                    micStatus.textContent = 'Mic permission denied. Please allow microphone access.';
+                    updateVoiceIndicator('Please allow microphone access in ' + ideName, '');
+                    
+                    // Try to provide guidance
+                    vscode.postMessage({ 
+                        command: 'showMicPermissionHelp',
+                        ide: ideName
+                    });
+                } else {
+                    // VS Code: Microphone access not available in webview
+                    // Fall back to browser-based recording with Whisper transcription
+                    micStatus.textContent = 'Opening voice recorder in browser...';
+                    updateVoiceIndicator('Opening external recorder...', '');
+                    
+                    // Tell extension to open browser-based recorder
+                    vscode.postMessage({ command: 'startRecording' });
+                }
             }
         }
 

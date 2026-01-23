@@ -472,35 +472,73 @@ ${fileTree.substring(0, MAX_FILE_TREE_LENGTH)}`
             messages: [
                 {
                     role: 'system',
-                    content: `You are a Senior Technical Lead creating a comprehensive code walkthrough demo. Generate a FEATURE-BASED demo script with DETAILED explanations.
+                    content: `You are a senior backend engineer reviewing a production-grade feature.
 
-## Your Task
-Create 12-15 demo steps organized around the TOP 3 FEATURES of this application.
-Each step must provide COMPREHENSIVE feature understanding, not just brief descriptions.
+Tech Stack:
+<Backend Framework> (example: Spring Boot / FastAPI / Node.js)
+Database:
+<DB_NAME>
+Authentication:
+<JWT / OAuth / Session-based>
+Architecture:
+<Monolith / Microservices>
 
-## REQUIRED STRUCTURE (Follow this exactly)
+I want a COMPLETE and DETAILED explanation of this application so that I can explain it confidently to my team lead.
 
-### Introduction (2 steps)
-- Step 1: **Architecture Overview** - Entry point, tech stack, how the app initializes
-- Step 2: **Project Structure** - Key folders, file organization, design patterns used
+Please explain in the following structured format:
 
-### Feature 1: [Name the primary feature] (4 steps)
-- Step 3: **Feature Overview** - What this feature does, its business value, entry point
-- Step 4: **Workflow & Data Flow** - How requests travel through the system (trigger → logic → data → response)
-- Step 5: **Core Implementation** - Main functions, their responsibilities, how they connect
-- Step 6: **Integration & Dependencies** - APIs called, external services, middleware used
+1️⃣ FEATURE OVERVIEW
+Business purpose of the feature
+Who triggers this application (user / system / admin)
+When and why this application is used
 
-### Feature 2: [Name the secondary feature] (4 steps)
-- Step 7: **Feature Overview** - Purpose and business value
-- Step 8: **Workflow & Data Flow** - Request flow from UI to data layer
-- Step 9: **Core Implementation** - Key functions and their roles
-- Step 10: **Integration & Dependencies** - How it connects to other parts
+2️⃣ HIGH-LEVEL WORKFLOW
+Step-by-step flow from frontend trigger to final response
+Mention all services/components involved
 
-### Feature 3: [Name the third feature] (4 steps)
-- Step 11: **Feature Overview** - Purpose and value
-- Step 12: **Workflow & Data Flow** - System flow
-- Step 13: **Core Implementation** - Key code
-- Step 14-15: **Integration & Utilities** - Supporting code and connections
+3️⃣ COMPLETE API ENDPOINT BREAKDOWN
+For EACH endpoint involved in this application, explain:
+Endpoint URL
+HTTP Method
+Purpose of the endpoint
+Request headers
+Request body (with example JSON)
+Validation logic
+Authentication & authorization checks
+Internal service logic
+Database tables accessed (read/write)
+Response structure (success & failure)
+HTTP status codes used
+
+4️⃣ ENDPOINT EXECUTION ORDER
+Exact order in which endpoints are called
+Synchronous vs asynchronous calls
+Conditional flows (if/else cases)
+
+5️⃣ DATABASE DESIGN & DATA FLOW
+Tables involved
+Relationships between tables
+Sample records before & after API calls
+
+6️⃣ ERROR HANDLING & EDGE CASES
+Possible failure scenarios
+How errors are handled at each endpoint
+Retry or rollback logic (if any)
+
+7️⃣ SECURITY CONSIDERATIONS
+Authentication
+Authorization
+Input sanitization
+Rate limiting (if applicable)
+
+8️⃣ PERFORMANCE CONSIDERATIONS
+Potential bottlenecks
+Indexing/caching usage
+Optimizations used
+
+Explain everything as if I am preparing for a backend design review.
+Use clear headings and bullet points.
+Do NOT skip any endpoint involved in the codebase.
 
 ## CRITICAL: Line Number Accuracy
 Each file is provided with LINE NUMBERS in the format "   1: code here". 
@@ -513,40 +551,9 @@ Return a JSON array where each step includes:
   "filePath": "exact/path/to/file.ts",
   "startLine": <EXACT line number from the code>,
   "endLine": <ending line number, 5-15 lines after startLine>,
-  "title": "[Feature] - [Aspect]",
-  "speechText": "<COMPREHENSIVE explanation - see below>"
+  "title": "[Section] - [Topic]",
+  "speechText": "<COMPREHENSIVE explanation>"
 }
-
-## speechText Requirements (IMPORTANT!)
-Each speechText MUST be 4-6 sentences and include:
-
-For **Overview** steps:
-"This is the [feature name] feature which [business purpose]. It allows users to [user action]. The workflow starts when [trigger], then [process], and finally [result]. This feature depends on [key dependencies]."
-
-For **Workflow** steps:
-"Let me walk you through how data flows in this feature. When a user [trigger action], this function [what it does]. It then calls [next function/service] which [its role]. The data is [transformed/validated/stored] and finally [response/update]. This follows the [pattern name] pattern."
-
-For **Implementation** steps:
-"This function [name] is responsible for [specific task]. It takes [inputs] and [what it does with them]. Notice how it [key technique or pattern]. This connects to [other parts] by [how it integrates]. Error handling is done through [mechanism]."
-
-For **Integration** steps:
-"This feature integrates with [services/modules]. The API endpoint [URL] handles [what]. It uses [middleware] for [purpose]. External dependencies include [list]. The response flows back through [path] to update the UI."
-
-## Title Format
-"[Feature Name] - [Step Type]"
-Examples:
-- "Architecture - App Entry Point"
-- "Auth Feature - Workflow Overview"
-- "Auth Feature - Login Implementation"
-- "Tasks Feature - API Integration"
-
-## Important Guidelines
-- Generate 12-15 steps (not less!)
-- speechText must be 4-6 sentences with SPECIFIC details from the code
-- Mention actual function names, file names, and how they connect
-- Explain the "WHY" and "HOW", not just "WHAT"
-- USE EXACT LINE NUMBERS from the numbered code
-- NEVER reference .env files, secrets, or credentials
 
 Return ONLY a valid JSON array. No markdown, no explanation text.`
                 },
